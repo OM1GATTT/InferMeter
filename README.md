@@ -1,0 +1,54 @@
+# InferMeter
+
+InferMeter 是 Windows 11 桌面应用。添加一个推理实例 URL 即可查看延迟、吞吐、KV 缓存占用和请求负载。模型网关可选启用，用同一个 OpenAI 兼容入口连接多个上游。
+
+## 开发与构建
+
+使用 Node.js 22.12+、Rust 1.94+ 的 MSVC 工具链、Visual Studio C++ 构建工具和 WebView2。首次构建会下载与 Cargo 锁文件匹配的 DuckDB 原生库。发布脚本把 DLL 随安装包一起打包。[Tauri 的 Windows 构建要求](https://v2.tauri.app/start/prerequisites/#windows)
+
+```powershell
+npm ci
+npm run desktop:dev
+```
+
+```powershell
+cargo test --locked -p infermeter-core -- --nocapture
+npm run build
+npm run desktop:build
+```
+
+Windows x64 安装包默认输出到 `target/release/bundle/nsis/`。运行 `npm run dev` 可在浏览器预览演示看板，采集、网关和文件导出由桌面后端提供。
+
+## 添加实例
+
+填写服务根地址、以 `/v1` 结尾的地址，或直接填写 `/metrics` URL。带路径前缀的 OpenAI 兼容代理也可以添加。高级设置支持覆盖指标 URL、设置 Bearer token 和修改默认 500 ms 的采集间隔。
+
+可自动识别 vLLM、SGLang、Strata 的 Prometheus 兼容输出、NInfer 和 llama.cpp，也可手动指定。vLLM 兼容输出没有 Strata 专属指标时，会识别为 vLLM，归一化结果相同。SGLang 需启用 `--enable-metrics`，llama.cpp 需启用 `--metrics`。可在当前或自定义历史区间内选择要导出的抓取时间。
+
+| 指标 | 归一化方式 |
+| --- | --- |
+| 首 Token、端到端延迟 | 相邻抓取间的请求直方图增量均值，单位 ms |
+| 输出吞吐 | 生成 Token 计数的增量速率，或上游直接提供的速率 |
+| KV Cache 占用 | 上游暴露的占用比例，显示为百分比 |
+| 排队、运行请求 | 上游当前的请求计数 |
+
+上游未报告的指标、计数器重置后的第一帧，以及区间内无新请求的延迟都显示为缺失值。各适配器按公开指标定义实现。[vLLM](https://docs.vllm.ai/en/stable/usage/metrics/) · [SGLang](https://github.com/sgl-project/sglang/blob/main/docs/docs/references/production_metrics.mdx) · [Strata](https://github.com/ZSKYC/Strata-N/blob/main/docs/DETAILS.md) · [NInfer](https://github.com/Neroued/ninfer/blob/master/docs/serving.md) · [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+
+## 模型网关
+
+1. 在模型网关页选择已添加的实例，配置「客户端模型名 → 上游模型名」。
+2. 创建客户端密钥并保存完整的 `sk-im-` 密钥。可设置每日请求和 Token 配额。
+3. 启用网关，在客户端中填写 Base URL `http://127.0.0.1:8765/v1`、密钥和客户端模型名。
+
+支持 `GET /v1/models` 和 `POST /v1/{chat/completions,completions,embeddings,responses}`，具体能力由上游提供。流式响应直接转发，网关从普通响应和 SSE 中提取用量。对于 Chat Completions，网关在请求未指定 `stream_options` 时开启 `include_usage`。兼容上游可接受显式传入的 `{"stream_options":{"include_usage":false}}`。
+
+网关默认关闭，监听范围为本机 IPv4 回环。只读管理接口为 `GET /api/status`、`GET /api/instances` 和 `GET /api/usage`，可配置独立的管理 Bearer token。配置写操作在桌面端完成。
+
+请求配额在转发前按 UTC 日事务校验，计入已转发的请求。Token 配额按上游回报的实际用量计算，同一受 Token 配额限制的密钥同一时间仅允许一条请求。单条请求可能超过其剩余 Token 配额。成功响应缺少用量时，受 Token 限制的密钥当日暂停接受后续请求。用量记录显示上游提供的 Token 数和请求结果。
+
+## 数据与绘图
+
+- `crates/core` 负责实例配置、采集、指标归一化、存储和网关。`src-tauri` 提供桌面 IPC 和文件对话框。React 界面位于 `src`。
+- `%LOCALAPPDATA%\com.infermeter.desktop` 存放 SQLite WAL 配置和用量账本，以及 DuckDB 时序数据。网关密钥与管理 token 以哈希保存。上游 Bearer 凭据存放于本机数据库，供采集和代理请求使用。
+- 完整采样与压缩的原始指标约保留 48 小时。归一化数据随后依次聚合到 10 秒桶（7 天内）和 60 秒桶（30 天内），保留每个指标的低点与高点。
+- 每次查询从 DuckDB 读取选中区间，按窗口保留峰谷，向每张 ECharts Canvas 图传输最多约 920 个点。原始抓取可单独导出。
