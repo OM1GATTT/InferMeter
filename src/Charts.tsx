@@ -18,6 +18,8 @@ const metrics = [
 ]
 
 const formatValue = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 })
+const compactValue = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 })
+const shortValue = (value: number) => (Math.abs(value) >= 10_000 ? compactValue : formatValue).format(value)
 const timeLabels = [
   new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }),
   new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }),
@@ -40,6 +42,8 @@ function Plot({ points, color, dark, unit, start, end }: PlotProps) {
   useEffect(() => {
     const label = dark ? "#a5a0b1" : "#6d6779"
     const grid = dark ? "#353142" : "#edeaf2"
+    const hasValue = (point: Point) => point[1] != null
+    const singleValue = points.findIndex(hasValue) === points.findLastIndex(hasValue)
     chart.current?.setOption({
       animation: false,
       textStyle: { fontFamily: "Inter Variable, system-ui" },
@@ -63,10 +67,10 @@ function Plot({ points, color, dark, unit, start, end }: PlotProps) {
       },
       yAxis: {
         type: "value", min: 0, max: unit === "%" ? 100 : undefined, minInterval: unit === "个" ? 1 : 0,
-        splitNumber: 3, axisLabel: { color: label, fontSize: 10 }, splitLine: { lineStyle: { color: grid, type: "dashed" } },
+        splitNumber: 3, axisLabel: { color: label, fontSize: 10, formatter: shortValue }, splitLine: { lineStyle: { color: grid, type: "dashed" } },
       },
       series: [{
-        type: "line", data: points, showSymbol: false, connectNulls: false, color,
+        type: "line", data: points, showSymbol: singleValue, symbolSize: 5, connectNulls: false, color,
         lineStyle: { width: 1.8, color },
         areaStyle: { color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [
           { offset: 0, color: `${color}37` }, { offset: 1, color: `${color}03` },
@@ -95,7 +99,9 @@ export function Charts({ history, values, dark, start, end }: {
               <span className={`tile ${metric.tone}`}><Icon size={17} strokeWidth={2} aria-hidden="true" /></span>
               <h3>{metric.title}</h3>
             </div>
-            <div className="metric-value">{value == null ? "—" : formatValue.format(value)}<span>{metric.unit}</span></div>
+            <div className="metric-value" title={value == null ? undefined : `${formatValue.format(value)} ${metric.unit}`}>
+              {value == null ? "—" : shortValue(value)}<span>{metric.unit}</span>
+            </div>
             <div className="metric-plot">
               {points.some((point) => point[1] != null)
                 ? <Plot points={points} dark={dark} color={color} unit={metric.unit} start={start} end={end} />

@@ -51,8 +51,8 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
       <section className="instance-hero" aria-label="当前实例">
         <div className="hero-pattern" aria-hidden="true"><div className="hero-orbit first" /><div className="hero-orbit second" /><div className="hero-orbit third" /><div className="hero-icon"><Activity size={55} strokeWidth={1.55} /></div></div>
         <div className="hero-info">
-          <div className="hero-label"><Radio size={16} /> 当前实例</div>
-          <div className="hero-title"><h2>{card.target.name}</h2><span className={`status ${status.color}`}><i />{status.text}</span></div>
+          <div className="hero-label"><Radio size={16} /> 当前实例 <span className={`status ${status.color}`}><i />{status.text}</span></div>
+          <h2 className="hero-title">{card.target.name}</h2>
           <div className="hero-url" title={card.target.metricsUrl}>{card.target.metricsUrl}</div>
           <div className="hero-meta">
             <span>{engines[engine]}</span><i />
@@ -76,12 +76,14 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
             <div className="segmented" aria-label="时间范围">{ranges.map((item) =>
               <button onClick={() => setRange(item.ms)} type="button" aria-pressed={range === item.ms} key={item.ms}>{item.title}</button>,
             )}</div>
-            <button className="icon-button bordered" type="button" title="选择历史时间范围" aria-label="选择历史时间范围" onClick={() => setPickingRange(true)}><CalendarDays size={17} /></button>
-            <button className="icon-button bordered" type="button" title={pausedAt ? "恢复刷新" : "暂停刷新"} aria-label={pausedAt ? "恢复刷新" : "暂停刷新"}
-              onClick={() => setPausedAt((previous) => previous ? null : current?.end ?? Date.now())}>
-              {pausedAt ? <CirclePlay size={18} /> : <CirclePause size={18} />}
-            </button>
-            {!isDemo && <button className="icon-button bordered" type="button" title="导出原始指标" aria-label="导出原始指标" onClick={() => setExportRange({ start, end })}><ArrowDownToLine size={17} /></button>}
+            <div className="trend-tools">
+              <button className="icon-button bordered" type="button" title="选择历史时间范围" aria-label="选择历史时间范围" onClick={() => setPickingRange(true)}><CalendarDays size={17} /></button>
+              <button className="icon-button bordered" type="button" title={pausedAt ? "恢复刷新" : "暂停刷新"} aria-label={pausedAt ? "恢复刷新" : "暂停刷新"}
+                onClick={() => setPausedAt((previous) => previous ? null : current?.end ?? Date.now())}>
+                {pausedAt ? <CirclePlay size={18} /> : <CirclePause size={18} />}
+              </button>
+              {!isDemo && <button className="icon-button bordered" type="button" title="导出原始指标" aria-label="导出原始指标" onClick={() => setExportRange({ start, end })}><ArrowDownToLine size={17} /></button>}
+            </div>
           </div>
         </div>
         {error && <div className="error-message" role="alert">{error}</div>}

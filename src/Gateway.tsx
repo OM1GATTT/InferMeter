@@ -27,10 +27,6 @@ export function GatewayPanel({ targets, notify }: { targets: Target[]; notify: (
     catch (error) { setFailure(errorMessage(error)) }
     finally { setLoading(false) }
   }
-  async function copy(value: string) {
-    try { await navigator.clipboard.writeText(value); notify("已复制到剪贴板") }
-    catch { notify("复制失败，请手动选中并复制") }
-  }
   if (!current) return <div className={initial.error ? "error-message" : "notice"} role="status">{initial.error ?? "正在加载网关配置…"}</div>
   const endpoint = `http://127.0.0.1:${current.config.port}/v1`
 
@@ -42,7 +38,7 @@ export function GatewayPanel({ targets, notify }: { targets: Target[]; notify: (
           <div className="row-title"><h2>本机监听</h2><span className={`status ${current.listening ? "mint" : "neutral"}`}><i />{current.listening ? "运行中" : "已关闭"}</span></div>
           <div className="endpoint">
             <code>{endpoint}</code>
-            <button type="button" className="icon-button" aria-label="复制网关地址" title="复制网关地址" onClick={() => void copy(endpoint)}><Copy size={15} /></button>
+            <button type="button" className="icon-button" aria-label="复制网关地址" title="复制网关地址" onClick={async () => notify(await copyFeedback(endpoint))}><Copy size={15} /></button>
           </div>
         </div>
         <div className="gateway-actions">
@@ -83,14 +79,16 @@ export function GatewayPanel({ targets, notify }: { targets: Target[]; notify: (
       </div>
 
       <section className="surface ledger">
-        <div className="surface-heading"><h2>用量记录</h2><span className="muted">最近 100 条</span></div>
+        <div className="surface-heading"><h2 id="usage-heading">用量记录</h2><span className="muted">最近 100 条</span></div>
         {usageError && <div className="error-message" role="alert">{usageError}</div>}
         {usage?.length ? (
-          <div className="table-wrap"><table>
-            <thead><tr><th>时间</th><th>客户端</th><th>模型</th><th>结果</th><th>输入</th><th>输出</th><th>总 Token</th></tr></thead>
+          <div className="table-wrap" role="region" aria-labelledby="usage-heading" tabIndex={0}><table className="usage-table">
+            <thead><tr><th scope="col">时间</th><th scope="col">客户端</th><th scope="col">模型</th><th scope="col">结果</th><th scope="col">输入</th><th scope="col">输出</th><th scope="col">总 Token</th></tr></thead>
             <tbody>{usage.map((row, index) => <tr key={`${row.time}-${index}`}>
               <td>{dateTime(row.time)}</td><td>{row.keyName}</td><td>{row.model}</td>
-              <td>{outcomes[row.outcome] ?? row.outcome}{row.status && <span className="muted"> · {row.status}</span>}</td>
+              <td><span className="usage-outcome">
+                <span>{outcomes[row.outcome] ?? row.outcome}</span>{row.status != null && <span className="usage-code">{row.status}</span>}
+              </span></td>
               <td>{row.inputTokens?.toLocaleString() ?? "—"}</td><td>{row.outputTokens?.toLocaleString() ?? "—"}</td><td>{row.totalTokens?.toLocaleString() ?? "—"}</td>
             </tr>)}</tbody>
           </table></div>
@@ -108,14 +106,7 @@ export function GatewayPanel({ targets, notify }: { targets: Target[]; notify: (
         setModal({ type: "secret", secret: key.secret })
         try { await reload() } catch (error) { setFailure(errorMessage(error)) }
       }} />}
-      {modal?.type === "secret" && <Dialog title="客户端密钥已创建" close={close}>
-        <div className="dialog-form">
-          <p className="muted">完整密钥仅在此处显示。请保存到客户端的凭据配置中。</p>
-          <label>客户端密钥<input className="mono" value={modal.secret} readOnly onFocus={(event) => event.target.select()} /></label>
-          <footer className="dialog-footer"><button className="button secondary" onClick={close}>完成</button>
-            <button className="button primary" onClick={() => void copy(modal.secret)}><Copy size={16} />复制密钥</button></footer>
-        </div>
-      </Dialog>}
+      {modal?.type === "secret" && <SecretDialog secret={modal.secret} close={close} />}
       {modal?.type === "remove" && <ConfirmDialog title="移除模型路由" detail={`「${modal.route.model}」将从客户端可用模型列表中移除。`} label="移除" close={close}
         confirm={async () => { await api.deleteRoute(modal.route.model); await reload(); close() }} />}
       {modal?.type === "revoke" && <ConfirmDialog title="撤销客户端密钥" detail={`「${modal.key.name}」将无法发起新的网关请求。`} label="撤销密钥" close={close}
@@ -125,6 +116,30 @@ export function GatewayPanel({ targets, notify }: { targets: Target[]; notify: (
 }
 
 const outcomes: Record<string, string> = { pending: "进行中", complete: "完成", upstream_error: "上游异常", interrupted: "已中断" }
+
+async function copyFeedback(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    return "已复制到剪贴板"
+  } catch {
+    return "复制失败，请手动选中并复制"
+  }
+}
+
+function SecretDialog({ secret, close }: { secret: string; close: () => void }) {
+  const [feedback, setFeedback] = useState("")
+  return <Dialog title="客户端密钥已创建" close={close}>
+    <div className="dialog-form">
+      <p className="muted">完整密钥仅在此处显示。请保存到客户端的凭据配置中。</p>
+      <label>客户端密钥<input className="mono" value={secret} readOnly autoFocus onFocus={(event) => event.target.select()} /></label>
+      {feedback && <p className="copy-feedback" role="status">{feedback}</p>}
+      <footer className="dialog-footer">
+        <button className="button secondary" onClick={close}>完成</button>
+        <button className="button primary" onClick={async () => setFeedback(await copyFeedback(secret))}><Copy size={16} />复制密钥</button>
+      </footer>
+    </div>
+  </Dialog>
+}
 
 function SettingsDialog({ gateway, close, persist }: {
   gateway: Gateway; close: () => void; persist: (port: number, token?: string) => Promise<void>
