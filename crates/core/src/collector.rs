@@ -143,10 +143,10 @@ async fn poll_target(
                 gap
             }
         };
-        if let Some(capture) = capture {
-            if captures.send(capture).await.is_err() {
-                return;
-            }
+        if let Some(capture) = capture
+            && captures.send(capture).await.is_err()
+        {
+            return;
         }
     }
 }

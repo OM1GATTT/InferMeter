@@ -1,4 +1,4 @@
-use crate::facts::{Admission, Facts, Usage};
+use crate::facts::{AdmissionDenied, AdmittedRequest, Facts, Usage};
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
@@ -169,24 +169,25 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
             "invalid_request_error",
             "model is required",
         ))?;
-    let (id, route, target) = match proxy.facts.admit(token, model).map_err(internal)? {
-        Admission::Accepted { id, route, target } => (id, route, target),
-        Admission::InvalidKey => return Err(unauthorized()),
-        Admission::UnknownModel => {
-            return Err(ApiError(
-                StatusCode::NOT_FOUND,
-                "model_not_found",
-                "No route for this model",
-            ));
-        }
-        Admission::OverQuota => {
-            return Err(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limit_exceeded",
-                "Daily quota or token concurrency limit reached",
-            ));
-        }
-    };
+    let AdmittedRequest { id, route, target } =
+        match proxy.facts.admit(token, model).map_err(internal)? {
+            Ok(request) => request,
+            Err(AdmissionDenied::InvalidKey) => return Err(unauthorized()),
+            Err(AdmissionDenied::UnknownModel) => {
+                return Err(ApiError(
+                    StatusCode::NOT_FOUND,
+                    "model_not_found",
+                    "No route for this model",
+                ));
+            }
+            Err(AdmissionDenied::OverQuota) => {
+                return Err(ApiError(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limit_exceeded",
+                    "Daily quota reached, or prior token usage is pending or unavailable",
+                ));
+            }
+        };
     let mut ledger = Ledger {
         facts: proxy.facts,
         id,

@@ -82,12 +82,13 @@ pub struct Usage {
     pub total: Option<i64>,
 }
 
-pub enum Admission {
-    Accepted {
-        id: i64,
-        route: ModelRoute,
-        target: Target,
-    },
+pub struct AdmittedRequest {
+    pub id: i64,
+    pub route: ModelRoute,
+    pub target: Target,
+}
+
+pub enum AdmissionDenied {
     InvalidKey,
     UnknownModel,
     OverQuota,
@@ -315,7 +316,11 @@ impl Facts {
             .map_err(Into::into)
     }
 
-    pub fn admit(&self, token: &str, model: &str) -> Result<Admission> {
+    pub fn admit(
+        &self,
+        token: &str,
+        model: &str,
+    ) -> Result<Result<AdmittedRequest, AdmissionDenied>> {
         let mut connection = self.connection()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let user = tx
@@ -332,7 +337,7 @@ impl Facts {
             )
             .optional()?;
         let Some((key_id, requests_limit, tokens_limit)) = user else {
-            return Ok(Admission::InvalidKey);
+            return Ok(Err(AdmissionDenied::InvalidKey));
         };
         let route = tx
             .query_row(
@@ -342,21 +347,22 @@ impl Facts {
             )
             .optional()?;
         let Some(route) = route else {
-            return Ok(Admission::UnknownModel);
+            return Ok(Err(AdmissionDenied::UnknownModel));
         };
         let target = get_target(&tx, &route.target_id)?;
         let now = now_ms();
         if requests_limit.is_some() || tokens_limit.is_some() {
-            let (requests, tokens, pending): (i64, i64, bool) = tx.query_row(
-                "SELECT COUNT(*), COALESCE(SUM(total_tokens),0), COALESCE(MAX(outcome='pending'),0)
+            let (requests, tokens, unsettled): (i64, i64, bool) = tx.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(total_tokens),0),
+                        COALESCE(MAX(outcome='pending' OR (outcome='complete' AND total_tokens IS NULL)),0)
                  FROM ledger WHERE key_id=?1 AND time>=?2",
                 params![key_id, now.div_euclid(DAY_MS) * DAY_MS],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             if requests_limit.is_some_and(|limit| requests >= limit)
-                || tokens_limit.is_some_and(|limit| tokens >= limit || pending)
+                || tokens_limit.is_some_and(|limit| tokens >= limit || unsettled)
             {
-                return Ok(Admission::OverQuota);
+                return Ok(Err(AdmissionDenied::OverQuota));
             }
         }
         tx.execute(
@@ -365,7 +371,7 @@ impl Facts {
         )?;
         let id = tx.last_insert_rowid();
         tx.commit()?;
-        Ok(Admission::Accepted { id, route, target })
+        Ok(Ok(AdmittedRequest { id, route, target }))
     }
 
     pub fn finish(&self, id: i64, outcome: &str, status: Option<u16>, usage: Usage) -> Result<()> {

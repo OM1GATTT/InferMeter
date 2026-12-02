@@ -56,7 +56,7 @@ impl<'a> Scrape<'a> {
             };
             let key = labels
                 .into_iter()
-                .map(|(key, value)| format!("{key}={value},"))
+                .map(|(key, value)| format!("{key}=\"{value}\","))
                 .collect();
             metrics.entry(name).or_default().insert(key, value);
         }

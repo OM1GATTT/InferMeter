@@ -86,6 +86,7 @@ impl SeriesStore for DuckSeries {
         {
             let mut samples = tx.appender("samples")?;
             let mut raw_metrics = tx.appender("raw_metrics")?;
+            let mut compressor = zstd::bulk::Compressor::new(1)?;
             for item in batch {
                 let [v0, v1, v2, v3, v4, v5] = item.sample.values;
                 samples.append_row(params![
@@ -99,7 +100,7 @@ impl SeriesStore for DuckSeries {
                     v5
                 ])?;
                 if let Some(body) = &item.raw {
-                    let compressed = zstd::bulk::compress(body, 1)?;
+                    let compressed = compressor.compress(body)?;
                     raw_metrics.append_row(params![
                         item.target_id,
                         item.sample.time,
@@ -172,6 +173,7 @@ impl SeriesStore for DuckSeries {
             )
             .optional()?
             .context("该时间范围内没有原始抓取记录")?;
+        drop(connection);
         let mut body = Vec::new();
         zstd::stream::read::Decoder::new(&compressed[..])?
             .take(MAX_SCRAPE_BYTES as u64 + 1)

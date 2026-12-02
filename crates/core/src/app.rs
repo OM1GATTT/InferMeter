@@ -10,6 +10,7 @@ use reqwest::{Client, redirect::Policy};
 use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
+    io::Write,
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
@@ -166,7 +167,10 @@ impl App {
             "导出文件须为 .prom 或 .txt"
         );
         let raw = self.series.raw(id, start, end)?;
-        fs::write(path, raw.body).context("无法写入导出文件")?;
+        let parent = path.parent().context("无法确定导出目录")?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).context("无法创建导出文件")?;
+        temporary.write_all(&raw.body).context("无法写入导出文件")?;
+        temporary.persist(path).context("无法保存导出文件")?;
         Ok(raw.time)
     }
 
