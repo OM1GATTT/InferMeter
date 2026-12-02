@@ -1,0 +1,12 @@
+[workspace]
+members = ["crates/core", "src-tauri"]
+default-members = ["crates/core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+
+[profile.dev]
+debug = 0
