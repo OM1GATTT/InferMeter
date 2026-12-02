@@ -34,7 +34,7 @@ if (!library || !existsSync(library)) throw new Error("Cargo did not stage the D
 
 if (mode === "dev") {
   process.env.Path = [dirname(library), process.env.Path].join(delimiter)
-  run(process.execPath, [tauri, "dev"])
+  run(process.execPath, [tauri, "dev", ...process.argv.slice(3)])
 } else {
   const executable = messages.find((message) =>
     message.reason === "compiler-artifact" && message.target.name === "infermeter" && message.executable,

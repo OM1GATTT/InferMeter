@@ -19,6 +19,10 @@ npm run desktop:build
 
 Windows x64 安装包默认输出到 `target/release/bundle/nsis/`。运行 `npm run dev` 可在浏览器预览演示看板，采集、网关和文件导出由桌面后端提供。
 
+### 模拟上游
+
+运行 `npm run mock:upstreams` 会在 `127.0.0.1:18710` 至 `18714` 启动五个演示端点。终端会列出每个引擎的服务 URL、上游模型名、建议的网关别名和模拟凭据。各端点提供持续变化的 Prometheus 指标，并支持用于验证网关的普通响应、SSE 和用量字段。
+
 ## 添加实例
 
 填写服务根地址、以 `/v1` 结尾的地址，或直接填写 `/metrics` URL。带路径前缀的 OpenAI 兼容代理也可以添加。高级设置支持覆盖指标 URL、设置 Bearer token 和修改默认 500 ms 的采集间隔。
