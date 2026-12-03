@@ -1,0 +1,15 @@
+{
+  "identifier": "com.infermeter.desktop.layout-review",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "InferMeter · 模拟环境",
+        "width": 1330,
+        "height": 900,
+        "minWidth": 860,
+        "minHeight": 600
+      }
+    ]
+  }
+}

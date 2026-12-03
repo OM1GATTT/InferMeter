@@ -8,6 +8,7 @@
     "dev": "vite --host localhost",
     "build": "tsc --noEmit && vite build",
     "desktop:dev": "node scripts/desktop.mjs dev",
+    "desktop:demo": "node scripts/desktop.mjs dev --config src-tauri/tauri.demo.json",
     "desktop:build": "node scripts/desktop.mjs build",
     "mock:upstreams": "node scripts/mock-upstreams.mjs",
     "preview": "vite preview --host localhost",

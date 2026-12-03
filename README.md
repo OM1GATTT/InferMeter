@@ -11,6 +11,8 @@ npm ci
 npm run desktop:dev
 ```
 
+如果 `PATH` 中找不到 Cargo，桌面启动脚本会尝试加载本机已有的 `%LOCALAPPDATA%\InferMeter-build\env.ps1`，环境变量仅在本次启动中生效。
+
 ```powershell
 cargo test --locked -p infermeter-core -- --nocapture
 npm run build
@@ -22,6 +24,8 @@ Windows x64 安装包默认输出到 `target/release/bundle/nsis/`。运行 `npm
 ### 模拟上游
 
 运行 `npm run mock:upstreams` 会在 `127.0.0.1:18710` 至 `18714` 启动五个演示端点。终端会列出每个引擎的服务 URL、上游模型名、建议的网关别名和模拟凭据。各端点提供持续变化的 Prometheus 指标，并支持用于验证网关的普通响应、SSE 和用量字段。
+
+在另一个 PowerShell 窗口运行 `npm run desktop:demo`，打开使用独立配置数据库的模拟版桌面应用。该入口会复用上次配置的模拟实例和路由。
 
 ## 添加实例
 
