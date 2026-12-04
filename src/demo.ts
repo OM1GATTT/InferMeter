@@ -24,10 +24,11 @@ export function demoRange(start: number, end: number): History {
 
 export function demoCard(): Card {
   const now = Date.now()
+  const values = demoRange(now - 300_000, now).points.map((series) => series.at(-1)![1])
   return {
     target: { id: demoId, name: "vLLM 示例", url: "http://127.0.0.1:8000", metricsUrl: "http://127.0.0.1:8000/metrics", engine: "vllm", intervalMs: 500, enabled: true, hasToken: false },
     reading: { lastSuccess: now, error: null, scrapeMs: 12, latest: {
-      time: now, engine: "vllm", values: demoRange(now - 300_000, now).points.map((series) => series.at(-1)![1]),
+      time: now, engine: "vllm", values, supported: values.map(() => true),
     } },
   }
 }

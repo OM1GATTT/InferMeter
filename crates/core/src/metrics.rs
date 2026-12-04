@@ -13,6 +13,7 @@ pub struct Sample {
     pub engine: Engine,
     // TTFT (ms), output rate (tok/s), KV pressure (%), queued, running, end-to-end (ms).
     pub values: Values,
+    pub supported: [bool; METRICS],
 }
 
 type Families<'a> = HashMap<&'a str, BTreeMap<String, f64>>;
@@ -104,6 +105,7 @@ impl<'a> Scrape<'a> {
                 self.family(&[
                     "ninfer_generation_tokens_total",
                     "ninfer:generation_tokens_total",
+                    "llamacpp:tokens_predicted_total",
                 ]),
                 self.histogram(&[
                     "ninfer_time_to_first_token_seconds",
@@ -113,9 +115,21 @@ impl<'a> Scrape<'a> {
                     "ninfer_request_duration_seconds",
                     "ninfer:e2e_request_latency_seconds",
                 ]),
-                self.max(&["ninfer:kv_cache_usage_ratio", "ninfer_kv_cache_usage_ratio"]),
-                self.sum(&["ninfer_requests_waiting", "ninfer:num_requests_waiting"]),
-                self.sum(&["ninfer_requests_running", "ninfer:num_requests_running"]),
+                self.max(&[
+                    "ninfer:kv_cache_usage_ratio",
+                    "ninfer_kv_cache_usage_ratio",
+                    "llamacpp:kv_cache_usage_ratio",
+                ]),
+                self.sum(&[
+                    "ninfer_requests_waiting",
+                    "ninfer:num_requests_waiting",
+                    "llamacpp:requests_deferred",
+                ]),
+                self.sum(&[
+                    "ninfer_requests_running",
+                    "ninfer:num_requests_running",
+                    "llamacpp:requests_processing",
+                ]),
                 None,
             ),
             Engine::LlamaCpp => (
@@ -155,6 +169,14 @@ impl<'a> Scrape<'a> {
                 time,
                 engine: self.engine,
                 values,
+                supported: [
+                    ttft.is_some(),
+                    generation.is_some() || rate.is_some(),
+                    kv.is_some(),
+                    queued.is_some(),
+                    running.is_some(),
+                    latency.is_some(),
+                ],
             },
             current,
         )
@@ -305,5 +327,28 @@ mod tests {
             assert_eq!(sample.engine, expected);
             assert_eq!(sample.values[4], Some(5.0));
         }
+    }
+
+    #[test]
+    fn reads_ninfer_compatibility_metrics_without_inventing_latency() {
+        let before = "ninfer:requests_total 2\nllamacpp:tokens_predicted_total 200";
+        let after = "ninfer:requests_total 3\nllamacpp:tokens_predicted_total 260\n\
+                     llamacpp:kv_cache_usage_ratio 0.125\nllamacpp:requests_deferred 2\n\
+                     llamacpp:requests_processing 1";
+        let (first, counters) =
+            Scrape::parse(before, Engine::Auto)
+                .unwrap()
+                .normalize(0, &Counters::default(), 0.0);
+        assert!(first.supported[1]);
+        assert_eq!(first.values[1], None);
+        let (sample, _) = Scrape::parse(after, Engine::Auto)
+            .unwrap()
+            .normalize(500, &counters, 0.5);
+        assert_eq!(sample.engine, Engine::Ninfer);
+        assert_eq!(
+            sample.values,
+            [None, Some(120.0), Some(12.5), Some(2.0), Some(1.0), None]
+        );
+        assert_eq!(sample.supported, [false, true, true, true, true, false]);
     }
 }

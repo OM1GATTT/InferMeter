@@ -27,6 +27,10 @@ Windows x64 安装包默认输出到 `target/release/bundle/nsis/`。运行 `npm
 
 在另一个 PowerShell 窗口运行 `npm run desktop:demo`，打开使用独立配置数据库的模拟版桌面应用。该入口会复用上次配置的模拟实例和路由。
 
+### 本地 NInfer 上游
+
+RTX 50 系列可用 Bonsai 2.5 模型套件下载权重、启动本机 NInfer 服务并采集真实请求指标。 [下载和接入指南](model-kits/README.md)
+
 ## 添加实例
 
 填写服务根地址、以 `/v1` 结尾的地址，或直接填写 `/metrics` URL。带路径前缀的 OpenAI 兼容代理也可以添加。高级设置支持覆盖指标 URL、设置 Bearer token 和修改默认 500 ms 的采集间隔。
@@ -40,7 +44,7 @@ Windows x64 安装包默认输出到 `target/release/bundle/nsis/`。运行 `npm
 | KV Cache 占用 | 上游暴露的占用比例，显示为百分比 |
 | 排队、运行请求 | 上游当前的请求计数 |
 
-上游未报告的指标、计数器重置后的第一帧，以及区间内无新请求的延迟都显示为缺失值。各适配器按公开指标定义实现。[vLLM](https://docs.vllm.ai/en/stable/usage/metrics/) · [SGLang](https://github.com/sgl-project/sglang/blob/main/docs/docs/references/production_metrics.mdx) · [Strata](https://github.com/ZSKYC/Strata-N/blob/main/docs/DETAILS.md) · [NInfer](https://github.com/Neroued/ninfer/blob/master/docs/serving.md) · [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+看板会区分上游未提供的指标和所选区间没有观测的指标。延迟只在有新观测的采样区间内绘制，空闲时可查看所选区间内最近一次观测。NInfer 适配器也接受其 `llamacpp:` 兼容指标名。 [vLLM](https://docs.vllm.ai/en/stable/usage/metrics/) · [SGLang](https://github.com/sgl-project/sglang/blob/main/docs/docs/references/production_metrics.mdx) · [Strata](https://github.com/ZSKYC/Strata-N/blob/main/docs/DETAILS.md) · [NInfer](https://github.com/Neroued/ninfer/blob/master/docs/serving.md) · [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
 ## 模型网关
 

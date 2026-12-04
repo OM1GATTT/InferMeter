@@ -3,9 +3,10 @@ import { invoke } from "@tauri-apps/api/core"
 export type Engine = "auto" | "vllm" | "sglang" | "strata" | "ninfer" | "llama_cpp"
 export type Point = [number, number | null]
 export type Theme = "system" | "light" | "dark"
+export const collectionInterval = { min: 100, max: 60_000, initial: 500 }
 
 export const engines: Record<Engine, string> = {
-  auto: "自动识别", vllm: "vLLM", sglang: "SGLang", strata: "Strata", ninfer: "NInfer", llama_cpp: "llama.cpp",
+  auto: "Auto-detect", vllm: "vLLM", sglang: "SGLang", strata: "Strata", ninfer: "NInfer", llama_cpp: "llama.cpp",
 }
 
 export type Target = {
@@ -20,7 +21,7 @@ export type Target = {
 }
 
 export type TargetInput = Omit<Target, "id" | "hasToken"> & { token?: string }
-export type Sample = { time: number; engine: Engine; values: (number | null)[] }
+export type Sample = { time: number; engine: Engine; values: (number | null)[]; supported: boolean[] }
 export type Card = {
   target: Target
   reading: { latest: Sample | null; lastSuccess: number | null; error: string | null; scrapeMs: number | null }
@@ -60,6 +61,6 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function dateTime(value: number) {
-  return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(value)
+export function dateTime(value: number, language: string) {
+  return new Intl.DateTimeFormat(language, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(value)
 }

@@ -4,22 +4,23 @@ import { api, dateTime, engines, type Card } from "./api"
 import { Charts } from "./Charts"
 import { demoId, demoRange } from "./demo"
 import { ExportDialog, RangeDialog } from "./Dialogs"
+import { type Translate, useLocale } from "./locale"
 import { usePoll } from "./usePoll"
 
 const ranges = [
-  { title: "5 分钟", ms: 300_000 },
-  { title: "1 小时", ms: 3_600_000 },
-  { title: "24 小时", ms: 86_400_000 },
-  { title: "7 天", ms: 7 * 86_400_000 },
-  { title: "30 天", ms: 30 * 86_400_000 },
-]
+  { title: ["5 分钟", "5 min"], ms: 300_000 },
+  { title: ["1 小时", "1 hour"], ms: 3_600_000 },
+  { title: ["24 小时", "24 hours"], ms: 86_400_000 },
+  { title: ["7 天", "7 days"], ms: 7 * 86_400_000 },
+  { title: ["30 天", "30 days"], ms: 30 * 86_400_000 },
+] as const
 
-export function cardStatus(card: Card) {
-  if (card.target.id === demoId) return { text: "演示数据", color: "violet" }
-  if (!card.target.enabled) return { text: "已暂停", color: "neutral" }
-  if (card.reading.error) return { text: "连接异常", color: "peach" }
-  if (card.reading.lastSuccess) return { text: "采集在线", color: "mint" }
-  return { text: "正在连接", color: "blue" }
+export function cardStatus(card: Card, t: Translate) {
+  if (card.target.id === demoId) return { text: t("演示数据", "Sample data"), color: "violet" }
+  if (!card.target.enabled) return { text: t("已暂停", "Paused"), color: "neutral" }
+  if (card.reading.error) return { text: t("连接异常", "Connection error"), color: "peach" }
+  if (card.reading.lastSuccess) return { text: t("采集在线", "Collecting"), color: "mint" }
+  return { text: t("正在连接", "Connecting"), color: "blue" }
 }
 
 type Props = {
@@ -27,7 +28,8 @@ type Props = {
 }
 
 export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
-  const [range, setRange] = useState(ranges[0].ms)
+  const { language, t } = useLocale()
+  const [range, setRange] = useState<number>(ranges[0].ms)
   const [pausedAt, setPausedAt] = useState<number | null>(null)
   const [pickingRange, setPickingRange] = useState(false)
   const [exportRange, setExportRange] = useState<{ start: number; end: number } | null>(null)
@@ -42,52 +44,62 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
   const current = data?.range === range && data.pausedAt === pausedAt ? data : undefined
   const end = current?.end ?? pausedAt ?? Date.now()
   const start = end - range
-  const status = cardStatus(card)
+  const status = cardStatus(card, t)
   const engine = card.reading.latest?.engine ?? card.target.engine
-  const values = !pausedAt ? card.reading.latest?.values : undefined
+  const sample = !pausedAt && card.target.enabled && !card.reading.error ? card.reading.latest : undefined
+  const interval = card.target.intervalMs.toLocaleString(language)
+  const scrapeMs = card.reading.scrapeMs === 0 ? "<1" : card.reading.scrapeMs?.toLocaleString(language)
+  const currentInstance = t("当前实例", "Current instance")
+  const editLabel = t("编辑实例", "Edit instance")
+  const removeLabel = t("移除实例", "Remove instance")
+  const historyLabel = t("选择历史时间范围", "Select historical range")
+  const pauseLabel = pausedAt ? t("恢复刷新", "Resume updates") : t("暂停刷新", "Pause updates")
+  const exportLabel = t("导出原始指标", "Export raw metrics")
+  const trendHint = pausedAt ? `${t("固定于", "Paused at")} ${dateTime(pausedAt, language)}`
+    : isDemo ? t("示例曲线用于预览，添加实例即可开始采集。", "Add an instance to start collecting live metrics.") : null
 
   return (
     <>
-      <section className="instance-hero" aria-label="当前实例">
+      <section className="instance-hero" aria-label={currentInstance}>
         <div className="hero-pattern" aria-hidden="true"><div className="hero-orbit first" /><div className="hero-orbit second" /><div className="hero-orbit third" /><div className="hero-icon"><Activity size={55} strokeWidth={1.55} /></div></div>
         <div className="hero-info">
-          <div className="hero-label"><Radio size={16} /> 当前实例 <span className={`status ${status.color}`}><i />{status.text}</span></div>
+          <div className="hero-label"><Radio size={16} /> {currentInstance} <span className={`status ${status.color}`}><i />{status.text}</span></div>
           <h2 className="hero-title">{card.target.name}</h2>
           <div className="hero-url" title={card.target.metricsUrl}>{card.target.metricsUrl}</div>
           <div className="hero-meta">
-            <span>{engines[engine]}</span><i />
-            <span>每 {card.target.intervalMs.toLocaleString()} ms 抓取</span>
-            {card.reading.scrapeMs != null && !isDemo && <><i /><span>耗时 {card.reading.scrapeMs} ms</span></>}
+            <span>{engine === "auto" ? t("自动识别", engines.auto) : engines[engine]}</span><i />
+            <span>{t(`每 ${interval} ms 抓取`, `Every ${interval} ms`)}</span>
+            {scrapeMs && !isDemo && <><i /><span>{t(`抓取耗时 ${scrapeMs} ms`, `Scrape took ${scrapeMs} ms`)}</span></>}
           </div>
         </div>
         {!isDemo && <div className="hero-actions">
-          <button className="icon-button" onClick={edit} aria-label="编辑实例" title="编辑实例"><Pencil size={16} /></button>
-          <button className="icon-button" onClick={remove} aria-label="移除实例" title="移除实例"><Trash2 size={16} /></button>
+          <button className="icon-button" onClick={edit} aria-label={editLabel} title={editLabel}><Pencil size={16} /></button>
+          <button className="icon-button" onClick={remove} aria-label={removeLabel} title={removeLabel}><Trash2 size={16} /></button>
         </div>}
       </section>
       {card.reading.error && <div className="error-message" role="status">
-        {card.reading.error}{card.reading.lastSuccess && ` · 最近成功 ${dateTime(card.reading.lastSuccess)}`}
+        {card.reading.error}{card.reading.lastSuccess && ` · ${t("最近成功", "Last success")} ${dateTime(card.reading.lastSuccess, language)}`}
       </div>}
-      {engine === "auto" && card.reading.latest && <div className="notice" role="status">已存储原始指标。若已知引擎类型，可在实例设置中手动选择。</div>}
+      {engine === "auto" && card.reading.latest && <div className="notice" role="status">{t("已存储原始指标。若已知引擎类型，可在实例设置中手动选择。", "Raw metrics were saved. You can select the engine in the instance settings.")}</div>}
       <section aria-labelledby="trends">
         <div className="section-heading">
-          <div><h2 id="trends">性能趋势</h2><p>{pausedAt ? `固定于 ${dateTime(pausedAt)}` : isDemo ? "示例曲线用于预览，添加实例即可开始采集。" : "按所选时间范围显示指标，缺失值显示为 —。"}</p></div>
+          <div><h2 id="trends">{t("性能趋势", "Performance trends")}</h2>{trendHint && <p>{trendHint}</p>}</div>
           <div className="trend-actions">
-            <div className="segmented" aria-label="时间范围">{ranges.map((item) =>
-              <button onClick={() => setRange(item.ms)} type="button" aria-pressed={range === item.ms} key={item.ms}>{item.title}</button>,
+            <div className="segmented" aria-label={t("时间范围", "Time range")}>{ranges.map((item) =>
+              <button onClick={() => setRange(item.ms)} type="button" aria-pressed={range === item.ms} key={item.ms}>{t(item.title[0], item.title[1])}</button>,
             )}</div>
             <div className="trend-tools">
-              <button className="icon-button bordered" type="button" title="选择历史时间范围" aria-label="选择历史时间范围" onClick={() => setPickingRange(true)}><CalendarDays size={17} /></button>
-              <button className="icon-button bordered" type="button" title={pausedAt ? "恢复刷新" : "暂停刷新"} aria-label={pausedAt ? "恢复刷新" : "暂停刷新"}
+              <button className="icon-button bordered" type="button" title={historyLabel} aria-label={historyLabel} onClick={() => setPickingRange(true)}><CalendarDays size={17} /></button>
+              <button className="icon-button bordered" type="button" title={pauseLabel} aria-label={pauseLabel}
                 onClick={() => setPausedAt((previous) => previous ? null : current?.end ?? Date.now())}>
                 {pausedAt ? <CirclePlay size={18} /> : <CirclePause size={18} />}
               </button>
-              {!isDemo && <button className="icon-button bordered" type="button" title="导出原始指标" aria-label="导出原始指标" onClick={() => setExportRange({ start, end })}><ArrowDownToLine size={17} /></button>}
+              {!isDemo && <button className="icon-button bordered" type="button" title={exportLabel} aria-label={exportLabel} onClick={() => setExportRange({ start, end })}><ArrowDownToLine size={17} /></button>}
             </div>
           </div>
         </div>
         {error && <div className="error-message" role="alert">{error}</div>}
-        <Charts history={current?.history.points} values={values} dark={dark} start={start} end={end} />
+        <Charts history={current?.history.points} sample={sample} loading={!current && !error} dark={dark} start={start} end={end} />
       </section>
       {pickingRange && <RangeDialog start={start} end={end} close={() => setPickingRange(false)} pick={(from, to) => {
         setRange(to - from)
@@ -96,7 +108,8 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
       }} />}
       {exportRange && <ExportDialog target={card.target} {...exportRange} close={() => setExportRange(null)} done={(time) => {
         setExportRange(null)
-        notify(`已导出 ${dateTime(time)} 的原始指标`)
+        const stamp = dateTime(time, language)
+        notify(t(`已导出 ${stamp} 的原始指标`, `Raw metrics from ${stamp} exported`))
       }} />}
     </>
   )

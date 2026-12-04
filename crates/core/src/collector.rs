@@ -136,6 +136,7 @@ async fn poll_target(
                         time: timestamp,
                         engine: target.view.engine,
                         values: [None; METRICS],
+                        supported: [false; METRICS],
                     },
                     raw: None,
                 });
