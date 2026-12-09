@@ -46,6 +46,14 @@ RTX 50 系列可用 Bonsai 2.5 模型套件下载权重、启动本机 NInfer �
 
 看板会区分上游未提供的指标和所选区间没有观测的指标。延迟只在有新观测的采样区间内绘制，空闲时可查看所选区间内最近一次观测。NInfer 适配器也接受其 `llamacpp:` 兼容指标名。 [vLLM](https://docs.vllm.ai/en/stable/usage/metrics/) · [SGLang](https://github.com/sgl-project/sglang/blob/main/docs/docs/references/production_metrics.mdx) · [Strata](https://github.com/ZSKYC/Strata-N/blob/main/docs/DETAILS.md) · [NInfer](https://github.com/Neroued/ninfer/blob/master/docs/serving.md) · [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 
+添加或编辑实例时，「测试指标连接」会显示可识别的引擎和看板支持的指标。「测试模型列表」独立验证上游的 `/v1/models`。两项测试都使用表单当前内容，仅保存时才更新实例。
+
+## 实例测速
+
+在实例页点击「测速」，选择或填写上游模型名。短提示和长提示各预热一次，再串行执行三次正式请求。成功的流式请求计入成功率，并用于计算客户端首段文本和完整响应耗时的中位数。重复提示可能命中上游缓存。
+
+可以按实例保存一轮基线，再通过「再测一次」比较改动。仅在服务地址、模型、测试方案版本和声明的缓存条件一致时计算变化量。运行配置备注由用户填写，最近一次结果和基线保存在本机。
+
 ## 模型网关
 
 1. 在模型网关页选择已添加的实例，配置「客户端模型名 → 上游模型名」。
@@ -56,7 +64,7 @@ RTX 50 系列可用 Bonsai 2.5 模型套件下载权重、启动本机 NInfer �
 
 网关默认关闭，监听范围为本机 IPv4 回环。只读管理接口为 `GET /api/status`、`GET /api/instances` 和 `GET /api/usage`，可配置独立的管理 Bearer token。配置写操作在桌面端完成。
 
-请求配额在转发前按 UTC 日事务校验，计入已转发的请求。Token 配额按上游回报的实际用量计算，同一受 Token 配额限制的密钥同一时间仅允许一条请求。单条请求可能超过其剩余 Token 配额。成功响应缺少用量时，受 Token 限制的密钥当日暂停接受后续请求。用量记录显示上游提供的 Token 数和请求结果。
+请求配额在转发前按 UTC 日事务校验，计入已转发的请求。Token 配额按上游回报的实际用量计算，同一受 Token 配额限制的密钥同一时间仅允许一条请求。单条请求可能超过其剩余 Token 配额。成功响应缺少用量时，受 Token 限制的密钥当日暂停接受后续请求。用量记录显示上游提供的 Token 数和请求结果。「用量与请求诊断」可在最近 100 条记录中按模型和异常状态筛选，按总耗时排序。网关从开始处理请求计时，实际收到流式文本时才记录首段文本耗时。历史记录中未采集的耗时显示为空。
 
 ## 数据与绘图
 

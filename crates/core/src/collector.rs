@@ -1,10 +1,10 @@
 use crate::{
     config::{Target, now_ms},
     metrics::{Counters, METRICS, Sample, Scrape},
-    series::{Capture, MAX_SCRAPE_BYTES, SeriesStore},
+    probe::scrape_metrics,
+    series::{Capture, SeriesStore},
 };
-use anyhow::{Context, Result, ensure};
-use reqwest::{Client, header::ACCEPT};
+use reqwest::Client;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -99,7 +99,9 @@ async fn poll_target(
     loop {
         interval.tick().await;
         let begin = Instant::now();
-        let response = scrape(&client, &target).await;
+        let response = scrape_metrics(&client, &target)
+            .await
+            .map_err(anyhow::Error::from);
         let timestamp = now_ms();
         let result = response.and_then(|(raw, duration)| {
             let parsed = Scrape::parse(&raw, target.view.engine)?;
@@ -154,47 +156,6 @@ async fn poll_target(
 
 fn set_error(reading: &RwLock<Reading>, error: String) {
     reading.write().unwrap_or_else(|p| p.into_inner()).error = Some(error);
-}
-
-async fn scrape(client: &Client, target: &Target) -> Result<(String, u64)> {
-    let begin = Instant::now();
-    let mut request = client
-        .get(&target.view.metrics_url)
-        .header(ACCEPT, "text/plain")
-        .timeout(Duration::from_secs(5));
-    if let Some(token) = &target.token {
-        request = request.bearer_auth(token);
-    }
-    let mut response = request.send().await.map_err(|error| {
-        if error.is_timeout() {
-            anyhow::anyhow!("抓取超时（5 秒）")
-        } else {
-            anyhow::anyhow!("无法连接指标端点")
-        }
-    })?;
-    ensure!(
-        response.status().is_success(),
-        "指标端点返回 HTTP {}",
-        response.status().as_u16()
-    );
-    ensure!(
-        response.content_length().unwrap_or(0) <= MAX_SCRAPE_BYTES as u64,
-        "指标响应超过 4 MiB"
-    );
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| anyhow::anyhow!("指标响应中断或超时"))?
-    {
-        ensure!(
-            chunk.len() <= MAX_SCRAPE_BYTES - body.len(),
-            "指标响应超过 4 MiB"
-        );
-        body.extend_from_slice(&chunk);
-    }
-    let text = String::from_utf8(body).context("指标响应须为 UTF-8 文本")?;
-    Ok((text, begin.elapsed().as_millis() as u64))
 }
 
 async fn write_batches(

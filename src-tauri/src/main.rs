@@ -2,12 +2,14 @@
 
 use infermeter_core::{
     app::{App, Dashboard, GatewayOverview},
+    benchmark::{BenchmarkHistory, BenchmarkInput, BenchmarkRun},
     config::{TargetInput, TargetView},
     facts::{GatewayInput, KeyInput, ModelRoute, NewKey, UsageRow},
+    probe::{CheckKind, CheckResult},
     series::History,
 };
 use std::{path::PathBuf, sync::Arc};
-use tauri::{Manager, State, async_runtime};
+use tauri::{Manager, State, async_runtime, ipc::Channel};
 
 type Desktop<'a> = State<'a, Arc<App>>;
 type Reply<T> = Result<T, String>;
@@ -39,6 +41,53 @@ async fn save_target(
     input: TargetInput,
 ) -> Reply<TargetView> {
     blocking(app, move |app| app.save_target(id.as_deref(), input)).await
+}
+
+#[tauri::command]
+async fn check_target(
+    app: Desktop<'_>,
+    id: Option<String>,
+    input: TargetInput,
+    kind: CheckKind,
+) -> Reply<CheckResult> {
+    app.check_target(id.as_deref(), input, kind)
+        .await
+        .map_err(message)
+}
+
+#[tauri::command]
+async fn list_target_models(app: Desktop<'_>, target_id: String) -> Reply<CheckResult> {
+    app.list_target_models(&target_id).await.map_err(message)
+}
+
+#[tauri::command]
+async fn benchmarks(app: Desktop<'_>, target_id: String) -> Reply<BenchmarkHistory> {
+    blocking(app, move |app| app.facts.benchmarks(&target_id)).await
+}
+
+#[tauri::command]
+async fn run_benchmark(
+    app: Desktop<'_>,
+    id: String,
+    target_id: String,
+    input: BenchmarkInput,
+    progress: Channel<(u8, u8)>,
+) -> Reply<Option<BenchmarkRun>> {
+    app.run_benchmark(id, &target_id, input, move |done, total| {
+        let _ = progress.send((done, total));
+    })
+    .await
+    .map_err(message)
+}
+
+#[tauri::command]
+async fn cancel_benchmark(app: Desktop<'_>, id: String) -> Reply<()> {
+    app.cancel_benchmark(&id).map_err(message)
+}
+
+#[tauri::command]
+async fn save_baseline(app: Desktop<'_>, target_id: String, run_id: String) -> Reply<()> {
+    blocking(app, move |app| app.facts.save_baseline(&target_id, &run_id)).await
 }
 
 #[tauri::command]
@@ -115,6 +164,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             dashboard,
             save_target,
+            check_target,
+            list_target_models,
+            benchmarks,
+            run_benchmark,
+            cancel_benchmark,
+            save_baseline,
             delete_target,
             history,
             export_raw,

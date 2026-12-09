@@ -1,7 +1,11 @@
 pub mod app;
+pub mod benchmark;
 pub mod collector;
 pub mod config;
 pub mod facts;
 pub mod gateway;
 pub mod metrics;
+mod migrations;
+pub mod probe;
+mod response;
 pub mod series;
