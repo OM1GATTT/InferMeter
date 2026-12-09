@@ -17,7 +17,8 @@ COPY src-tauri/Cargo.toml src-tauri/build.rs ./src-tauri/
 COPY src-tauri/src/main.rs ./src-tauri/src/main.rs
 RUN cargo build --locked --release -p infermeter-server \
     && install -Dm755 target/release/infermeter-server /out/infermeter-server \
-    && install -Dm755 target/release/build/libduckdb-sys-*/out/libduckdb.so /out/libduckdb.so
+    && duckdb="$(find target -type f -name libduckdb.so -print -quit)" \
+    && test -n "$duckdb" && install -Dm755 "$duckdb" /out/libduckdb.so
 
 FROM debian:trixie-slim
 RUN apt-get update \
