@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { ArrowRight, CircleHelp, Copy, KeyRound, Network, Pencil, Plus, Power, RadioTower, Trash2 } from "lucide-react"
+import { ArrowRight, CircleHelp, Copy, KeyRound, Network, Pencil, Plus, Power, RadioTower, ScrollText, Trash2 } from "lucide-react"
 import { api, dateTime, errorMessage, type ClientKey, type Gateway, type KeyInput, type ModelRoute, type Target } from "./api"
 import { ConfirmDialog, Dialog, useAction } from "./Dialogs"
 import { type Translate, useLocale } from "./locale"
@@ -16,7 +16,6 @@ export function GatewayPanel({ targets, notify, configure }: { targets: Target[]
   const [loading, setLoading] = useState(false)
   const [failure, setFailure] = useState("")
   const initial = usePoll(gateway ? null : api.gateway, 0)
-  const { data: usage, error: usageError } = usePoll(api.usage, 2000)
   const current = gateway ?? initial.data
   const close = () => setModal(undefined)
 
@@ -83,22 +82,7 @@ export function GatewayPanel({ targets, notify, configure }: { targets: Target[]
         </section>
       </div>
 
-      <section className="surface ledger">
-        <div className="surface-heading"><h2 id="usage-heading">{t("用量记录", "Usage records")}</h2><span className="muted">{t("最近 100 条", "Last 100")}</span></div>
-        {usageError && <div className="error-message" role="alert">{usageError}</div>}
-        {usage?.length ? (
-          <div className="table-wrap" role="region" aria-labelledby="usage-heading" tabIndex={0}><table className="usage-table">
-            <thead><tr><th scope="col">{t("时间", "Time")}</th><th scope="col">{t("客户端", "Client")}</th><th scope="col">{t("模型", "Model")}</th><th scope="col">{t("结果", "Result")}</th><th scope="col">{t("输入", "Input")}</th><th scope="col">{t("输出", "Output")}</th><th scope="col">{t("总 Token", "Total tokens")}</th></tr></thead>
-            <tbody>{usage.map((row, index) => <tr key={`${row.time}-${index}`}>
-              <td>{dateTime(row.time, language)}</td><td>{row.keyName}</td><td>{row.model}</td>
-              <td><span className="usage-outcome">
-                <span>{outcomes[row.outcome]?.(t) ?? row.outcome}</span>{row.status != null && <span className="usage-code">{row.status}</span>}
-              </span></td>
-              <td>{row.inputTokens?.toLocaleString(language) ?? "—"}</td><td>{row.outputTokens?.toLocaleString(language) ?? "—"}</td><td>{row.totalTokens?.toLocaleString(language) ?? "—"}</td>
-            </tr>)}</tbody>
-          </table></div>
-        ) : <p className="empty-list">{t("客户端调用网关后，用量会记在这里。", "Client requests will appear here after they use the gateway.")}</p>}
-      </section>
+      <GatewayUsage />
 
       {modal?.type === "route" && <RouteDialog targets={targets} route={modal.route} close={close} persist={async (route) => {
         await api.saveRoute(route); await reload(); close()
@@ -117,9 +101,83 @@ export function GatewayPanel({ targets, notify, configure }: { targets: Target[]
   )
 }
 
+function GatewayUsage() {
+  const { language, t } = useLocale()
+  const { data: usage, error } = usePoll(api.usage, 2000)
+  const [model, setModel] = useState("")
+  const [sort, setSort] = useState("recent")
+  const [errorsOnly, setErrorsOnly] = useState(false)
+  const models = [...new Set([model, ...(usage?.map((row) => row.model) ?? [])].filter(Boolean))].sort()
+  const rows = usage?.filter((row) => (!model || model === row.model) &&
+    (!errorsOnly || row.outcome === "upstream_error" || row.outcome === "interrupted")) ?? []
+  if (sort === "slow") rows.sort((a, b) => (b.durationMs ?? -1) - (a.durationMs ?? -1))
+  const duration = (value: number | null) => value == null ? "—" : (value === 0 ? "<1" : value.toLocaleString(language)) + " ms"
+
+  return (
+    <section className="surface ledger">
+      <div className="surface-heading"><span className="tile blue"><ScrollText size={18} /></span>
+        <h2 id="usage-heading">{t("用量与请求诊断", "Usage and request diagnostics")}</h2>
+        <span className="muted">{t("最近 100 条", "Last 100")}</span>
+      </div>
+      {error && <div className="error-message" role="alert">{error}</div>}
+      {usage?.length ? <>
+        <div className="usage-filters">
+          <label>{t("模型", "Model")}
+            <select value={model} onChange={(event) => setModel(event.target.value)}>
+              <option value="">{t("全部模型", "All models")}</option>
+              {models.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label>{t("排序", "Sort")}
+            <select value={sort} onChange={(event) => setSort(event.target.value)}>
+              <option value="recent">{t("最新优先", "Newest first")}</option>
+              <option value="slow">{t("耗时最长", "Slowest first")}</option>
+            </select>
+          </label>
+          <label className="usage-checkbox"><input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />
+            {t("仅异常", "Errors only")}
+          </label>
+        </div>
+        <p className="muted usage-note">{t(
+          "耗时从网关处理请求开始计算。首段文本仅在流式响应实际收到文本时记录。",
+          "Timings start at gateway request handling. First text is recorded when a stream delivers text."
+        )}</p>
+        {rows.length ? <div className="table-wrap" role="region" aria-labelledby="usage-heading" tabIndex={0}>
+          <table className="usage-table">
+            <thead><tr>
+              {[[ "时间", "Time" ], [ "客户端", "Client" ], [ "模型", "Model" ], [ "结果", "Result" ],
+                [ "耗时", "Duration" ], [ "首段文本", "First text" ], [ "输入", "Input" ],
+                [ "输出", "Output" ], [ "总 Token", "Total tokens" ]].map(([zh, en]) => <th key={en} scope="col">{t(zh, en)}</th>)}
+            </tr></thead>
+            <tbody>{rows.map((row) => <tr key={row.id}>
+              <td>{dateTime(row.time, language)}</td><td>{row.keyName}</td><td>{row.model}</td>
+              <td><span className="usage-outcome">
+                <span>{outcomes[row.outcome]?.(t) ?? row.outcome}</span>{row.status != null && <span className="usage-code">{row.status}</span>}
+              </span>{row.failureKind && <small className="usage-failure">{failureKinds[row.failureKind]?.(t) ?? row.failureKind}</small>}</td>
+              <td>{duration(row.durationMs)}</td><td>{duration(row.firstContentMs)}</td>
+              <td>{row.inputTokens?.toLocaleString(language) ?? "—"}</td><td>{row.outputTokens?.toLocaleString(language) ?? "—"}</td>
+              <td>{row.totalTokens?.toLocaleString(language) ?? "—"}</td>
+            </tr>)}</tbody>
+          </table>
+        </div> : <p className="empty-list">{t("没有符合筛选条件的记录。", "No requests match these filters.")}</p>}
+      </> : usage && <p className="empty-list">{t("客户端调用网关后，用量会记在这里。", "Client requests will appear here after they use the gateway.")}</p>}
+    </section>
+  )
+}
+
 const outcomes: Record<string, (t: Translate) => string> = {
   pending: (t) => t("进行中", "In progress"), complete: (t) => t("完成", "Complete"),
   upstream_error: (t) => t("上游异常", "Upstream error"), interrupted: (t) => t("已中断", "Interrupted"),
+}
+
+const failureKinds: Record<string, (t: Translate) => string> = {
+  timeout: (t) => t("上游超时", "Upstream timeout"),
+  connect: (t) => t("连接失败", "Connection failed"),
+  http: (t) => t("上游 HTTP 异常", "Upstream HTTP error"),
+  response_error: (t) => t("响应报错", "Response error"),
+  body_interrupted: (t) => t("响应传输中断", "Response interrupted"),
+  client_interrupted: (t) => t("客户端连接中断", "Client disconnected"),
+  app_restart: (t) => t("应用重启", "App restarted"),
 }
 
 async function copyFeedback(value: string, t: Translate) {

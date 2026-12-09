@@ -1,4 +1,7 @@
-use crate::facts::{AdmissionDenied, AdmittedRequest, Facts, Usage};
+use crate::{
+    facts::{AdmissionDenied, AdmittedRequest, Facts, RequestResult},
+    response::{ResponseReader, is_event_stream},
+};
 use anyhow::{Context, Result};
 use axum::{
     Json, Router,
@@ -13,12 +16,11 @@ use serde_json::{Value, json};
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-const USAGE_BUFFER_LIMIT: usize = 2 * 1024 * 1024;
 const HOP_HEADER: &str = "x-infermeter-hop";
 
 #[derive(Clone)]
@@ -152,6 +154,7 @@ async fn responses(
 }
 
 async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &str) -> ApiResult {
+    let started = Instant::now();
     let token = bearer(&headers).ok_or_else(unauthorized)?;
     if headers.contains_key(HOP_HEADER) {
         return Err(ApiError(
@@ -191,8 +194,8 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
     let mut ledger = Ledger {
         facts: proxy.facts,
         id,
-        usage: Usage::default(),
-        status: None,
+        started,
+        result: RequestResult::default(),
         finished: false,
     };
     body["model"] = Value::String(route.upstream_model);
@@ -226,8 +229,11 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
             } else {
                 StatusCode::BAD_GATEWAY
             };
-            ledger.status = Some(status.as_u16());
-            ledger.finish("upstream_error");
+            ledger.result.status = Some(status.as_u16());
+            ledger.finish(
+                "upstream_error",
+                Some(if timeout { "timeout" } else { "connect" }),
+            );
             return Err(ApiError(
                 status,
                 "upstream_error",
@@ -236,37 +242,43 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
         }
     };
     let status = upstream.status();
-    ledger.status = Some(status.as_u16());
+    ledger.result.status = Some(status.as_u16());
     let content_type = upstream
         .headers()
         .get(header::CONTENT_TYPE)
         .cloned()
         .unwrap_or_else(|| header::HeaderValue::from_static("application/json"));
-    let stream = content_type
-        .to_str()
-        .is_ok_and(|value| value.starts_with("text/event-stream"));
+    let stream = content_type.to_str().is_ok_and(is_event_stream);
     let safe_content_type = if stream {
         header::HeaderValue::from_static("text/event-stream")
     } else {
         header::HeaderValue::from_static("application/json")
     };
     let body = async_stream::stream! {
-        let mut usage = UsageReader::new(stream);
+        let mut reader = ResponseReader::new(stream);
         loop {
             match upstream.chunk().await {
                 Ok(Some(chunk)) => {
-                    usage.push(&chunk);
-                    ledger.usage = usage.usage;
+                    reader.push(&chunk, ledger.elapsed_ms());
+                    ledger.result.usage = reader.usage;
+                    ledger.result.first_content_ms = reader.first_content_ms;
                     yield Ok::<_, reqwest::Error>(chunk);
                 }
                 Ok(None) => {
-                    usage.complete();
-                    ledger.usage = usage.usage;
-                    ledger.finish(if status.is_success() && !usage.failed { "complete" } else { "upstream_error" });
+                    reader.complete(ledger.elapsed_ms());
+                    ledger.result.usage = reader.usage;
+                    ledger.result.first_content_ms = reader.first_content_ms;
+                    if !status.is_success() {
+                        ledger.finish("upstream_error", Some("http"));
+                    } else if reader.failed {
+                        ledger.finish("upstream_error", Some("response_error"));
+                    } else {
+                        ledger.finish("complete", None);
+                    }
                     break;
                 }
                 Err(error) => {
-                    ledger.finish("upstream_error");
+                    ledger.finish("upstream_error", Some(if error.is_timeout() { "timeout" } else { "body_interrupted" }));
                     yield Err(error);
                     break;
                 }
@@ -294,14 +306,22 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
 struct Ledger {
     facts: Arc<Facts>,
     id: i64,
-    usage: Usage,
-    status: Option<u16>,
+    started: Instant,
+    result: RequestResult,
     finished: bool,
 }
 
 impl Ledger {
-    fn finish(&mut self, outcome: &str) {
-        match self.facts.finish(self.id, outcome, self.status, self.usage) {
+    fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn finish(&mut self, outcome: &str, failure_kind: Option<&str>) {
+        self.result.duration_ms = self.elapsed_ms();
+        match self
+            .facts
+            .finish(self.id, outcome, failure_kind, &self.result)
+        {
             Ok(()) => self.finished = true,
             Err(error) => eprintln!("InferMeter ledger: {error}"),
         }
@@ -311,119 +331,7 @@ impl Ledger {
 impl Drop for Ledger {
     fn drop(&mut self) {
         if !self.finished {
-            self.finish("interrupted");
-        }
-    }
-}
-
-struct UsageReader {
-    stream: bool,
-    buffer: Vec<u8>,
-    data: Vec<u8>,
-    discard: bool,
-    usage: Usage,
-    failed: bool,
-}
-
-impl UsageReader {
-    fn new(stream: bool) -> Self {
-        Self {
-            stream,
-            buffer: Vec::new(),
-            data: Vec::new(),
-            discard: false,
-            usage: Usage::default(),
-            failed: false,
-        }
-    }
-
-    fn push(&mut self, chunk: &[u8]) {
-        if !self.stream {
-            if self.buffer.len() + chunk.len() > USAGE_BUFFER_LIMIT {
-                self.discard = true;
-                self.buffer.clear();
-            }
-            if !self.discard {
-                self.buffer.extend(chunk);
-            }
-            return;
-        }
-        for line in chunk.split_inclusive(|&byte| byte == b'\n') {
-            if self.buffer.len() + line.len() > USAGE_BUFFER_LIMIT {
-                self.discard = true;
-                self.buffer.clear();
-            }
-            if !self.discard {
-                self.buffer.extend(line);
-            }
-            if line.ends_with(b"\n") {
-                if self.discard {
-                    self.data.clear();
-                } else {
-                    self.process_line();
-                }
-                self.discard = false;
-                self.buffer.clear();
-            }
-        }
-    }
-
-    fn process_line(&mut self) {
-        let line = self.buffer.strip_suffix(b"\n").unwrap_or(&self.buffer);
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() {
-            self.process_event();
-        } else if let Some(value) = line.strip_prefix(b"data:") {
-            let value = value.strip_prefix(b" ").unwrap_or(value);
-            if self.data.len() + value.len() < USAGE_BUFFER_LIMIT {
-                if !self.data.is_empty() {
-                    self.data.push(b'\n');
-                }
-                self.data.extend(value);
-            } else {
-                self.data.clear();
-            }
-        }
-    }
-
-    fn process_event(&mut self) {
-        if let Ok(value) = serde_json::from_slice(&self.data) {
-            self.capture(value);
-        }
-        self.data.clear();
-    }
-
-    fn complete(&mut self) {
-        if self.stream {
-            self.process_line();
-            self.process_event();
-        } else if let Ok(value) = serde_json::from_slice(&self.buffer) {
-            self.capture(value);
-        }
-    }
-
-    fn capture(&mut self, value: Value) {
-        self.failed |= value.get("error").is_some_and(|error| !error.is_null())
-            || value.get("type").and_then(Value::as_str) == Some("response.failed");
-        let usage = value
-            .get("usage")
-            .or_else(|| value.pointer("/response/usage"));
-        let Some(usage) = usage else { return };
-        let count = |field| {
-            usage
-                .get(field)
-                .and_then(Value::as_i64)
-                .filter(|v| (0..=1_000_000_000).contains(v))
-        };
-        let input = count("prompt_tokens").or_else(|| count("input_tokens"));
-        let output = count("completion_tokens").or_else(|| count("output_tokens"));
-        let total = count("total_tokens").or_else(|| Some(input? + output?));
-        if total.is_some() || input.is_some() || output.is_some() {
-            self.usage = Usage {
-                input,
-                output,
-                total,
-            };
+            self.finish("interrupted", Some("client_interrupted"));
         }
     }
 }

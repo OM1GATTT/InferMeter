@@ -1,20 +1,23 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { isTauri } from "@tauri-apps/api/core"
 import { save } from "@tauri-apps/plugin-dialog"
-import { ArrowDownToLine, ChevronDown, X } from "lucide-react"
-import { api, collectionInterval, dateTime, engines, errorMessage, type Engine, type Target, type TargetInput } from "./api"
+import { ArrowDownToLine, ChevronDown, Radio, Network, X } from "lucide-react"
+import { api, collectionInterval, dateTime, endpointFailureLabel, engines, errorMessage, metricNames, type CheckKind, type CheckResult, type Engine, type Target, type TargetInput } from "./api"
 import { useLocale } from "./locale"
 
-export function Dialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Dialog({ title, children, close, className }: {
+  title: string; children: ReactNode; close: () => void; className?: string
+}) {
   const { t } = useLocale()
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
   }, [])
   return (
-    <dialog className="dialog" ref={ref} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
+    <dialog className={className ? `dialog ${className}` : "dialog"} ref={ref} aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
       <header className="dialog-header">
         <h2 id={titleId}>{title}</h2>
         <button className="icon-button" type="button" aria-label={t("关闭", "Close")} onClick={close}><X size={19} /></button>
@@ -44,20 +47,49 @@ export function TargetDialog({ target, defaultInterval, close, persist }: {
   const { busy, error, run } = useAction()
   const customMetrics = target && target.metricsUrl !== `${target.url}/metrics` ? target.metricsUrl : ""
   const [clearToken, setClearToken] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  const [checking, setChecking] = useState<CheckKind>()
+  const [checks, setChecks] = useState<Partial<Record<CheckKind, CheckResult | { error: string }>>>({})
+  const locked = busy || Boolean(checking)
+
+  function readInput(form: HTMLFormElement): TargetInput {
+    const fields = new FormData(form)
+    const token = String(fields.get("token") ?? "")
+    return {
+      name: String(fields.get("name") ?? ""), url: String(fields.get("url") ?? ""),
+      metricsUrl: String(fields.get("metricsUrl") ?? ""), engine: String(fields.get("engine")) as Engine,
+      intervalMs: Number(fields.get("intervalMs")), enabled: fields.get("enabled") === "on",
+      token: clearToken ? "" : token || undefined,
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const token = String(form.get("token") ?? "")
-    void run(() => persist({
-      name: String(form.get("name") ?? ""), url: String(form.get("url") ?? ""),
-      metricsUrl: String(form.get("metricsUrl") ?? ""), engine: String(form.get("engine")) as Engine,
-      intervalMs: Number(form.get("intervalMs")), enabled: form.get("enabled") === "on",
-      token: clearToken ? "" : token || undefined,
-    }, target?.id))
+    if (locked) return
+    const input = readInput(event.currentTarget)
+    void run(() => persist(input, target?.id))
   }
+
+  async function check(kind: CheckKind) {
+    const form = formRef.current
+    if (!form || locked || !form.reportValidity()) return
+    const input = readInput(form)
+    setChecking(kind)
+    setChecks((previous) => ({ ...previous, [kind]: undefined }))
+    try {
+      const result = await api.checkTarget(input, kind, target?.id)
+      setChecks((previous) => ({ ...previous, [kind]: result }))
+    } catch (error) {
+      setChecks((previous) => ({ ...previous, [kind]: { error: errorMessage(error) } }))
+    } finally {
+      setChecking(undefined)
+    }
+  }
+
   return (
-    <Dialog title={target ? t("编辑实例", "Edit instance") : t("添加实例", "Add instance")} close={() => { if (!busy) close() }}>
-      <form className="dialog-form" onSubmit={submit}>
+    <Dialog title={target ? t("编辑实例", "Edit instance") : t("添加实例", "Add instance")} close={() => { if (!locked) close() }}>
+      <form ref={formRef} className="dialog-form target-form" onSubmit={submit} onChange={() => setChecks({})}>
+        <fieldset className="target-fields" disabled={locked} aria-label={t("实例配置", "Instance configuration")}>
         <label>{t("服务 URL", "Service URL")} <span className="required">*</span>
           <input name="url" type="url" required placeholder="http://127.0.0.1:8000" defaultValue={target?.url} autoFocus />
           <small>{t("支持服务根地址或直接填写 /metrics 地址。", "Enter the service base URL or the /metrics URL.")}</small>
@@ -87,13 +119,53 @@ export function TargetDialog({ target, defaultInterval, close, persist }: {
           </div>
         </details>
         <label className="checkbox"><input name="enabled" type="checkbox" defaultChecked={target?.enabled ?? true} /> {t("启用采集", "Enable collection")}</label>
+        </fieldset>
+        {isTauri() && <div className="connection-checks">
+          <div className="connection-actions">
+            <button className="button secondary" type="button" disabled={locked} onClick={() => void check("metrics")}>
+              <Radio size={15} />{checking === "metrics" ? t("正在检查指标…", "Checking metrics…") : t("测试指标连接", "Test metrics")}
+            </button>
+            <button className="button secondary" type="button" disabled={locked} onClick={() => void check("models")}>
+              <Network size={15} />{checking === "models" ? t("正在检查模型…", "Checking models…") : t("测试模型列表", "Test model list")}
+            </button>
+          </div>
+          {(["metrics", "models"] as const).map((kind) => {
+            const result = checks[kind]
+            return result && <ConnectionResult key={kind} kind={kind} result={result} />
+          })}
+        </div>}
         {error && <div className="error-message" role="alert">{error}</div>}
         <footer className="dialog-footer">
-          <button className="button secondary" type="button" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>
-          <button className="button primary" disabled={busy}>{busy ? t("正在保存…", "Saving…") : target ? t("保存修改", "Save changes") : t("添加实例", "Add instance")}</button>
+          <button className="button secondary" type="button" disabled={locked} onClick={close}>{t("取消", "Cancel")}</button>
+          <button className="button primary" disabled={locked}>{busy ? t("正在保存…", "Saving…") : target ? t("保存修改", "Save changes") : t("添加实例", "Add instance")}</button>
         </footer>
       </form>
     </Dialog>
+  )
+}
+
+function ConnectionResult({ kind, result }: { kind: CheckKind; result: CheckResult | { error: string } }) {
+  const { language, t } = useLocale()
+  const heading = kind === "metrics" ? t("指标端点", "Metrics endpoint") : t("模型列表", "Model list")
+  if ("error" in result || result.kind === "failed") {
+    const failure = "error" in result ? result.error : endpointFailureLabel(result.failure, t)
+    return <p className="error-message" role="status"><strong>{heading}</strong> · {failure}</p>
+  }
+
+  const online = t("可读取", "Readable")
+  const duration = result.durationMs === 0 ? "<1" : result.durationMs.toLocaleString(language)
+  return (
+    <div className="connection-result" role="status">
+      <div className="row-title"><strong>{heading}</strong><span className="status mint"><i />{online}</span><small>{duration} ms</small></div>
+      {result.kind === "metrics" ? <>
+        <p>{result.engine === "auto" ? t("未识别推理引擎", "Inference engine not recognized") : engines[result.engine]}</p>
+        {result.supported.some(Boolean)
+          ? <ul className="check-metrics">{metricNames.map(([zh, en], index) => result.supported[index] && <li key={en}>{t(zh, en)}</li>)}</ul>
+          : <p>{t("可以采集原始指标，暂无可归一化的看板指标。", "Raw metrics are available. No dashboard metrics were recognized.")}</p>}
+      </> : <p>{result.models.length
+        ? result.models.slice(0, 5).join(" · ") + (result.models.length > 5 ? t(" 等 " + result.models.length + " 个", " · " + result.models.length + " total") : "")
+        : t("上游返回了空列表。", "The upstream returned an empty list.")}</p>}
+    </div>
   )
 }
 

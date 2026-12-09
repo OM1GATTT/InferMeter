@@ -1,6 +1,7 @@
 use crate::{
     config::now_ms,
     metrics::{METRICS, Sample},
+    migrations::migrate_series,
 };
 use anyhow::{Context, Result, ensure};
 use duckdb::{Connection, OptionalExt, params};
@@ -50,27 +51,8 @@ pub struct DuckSeries {
 
 impl DuckSeries {
     pub fn open(path: &Path) -> Result<Self> {
-        let connection = Connection::open(path)?;
-        connection.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS samples (
-                target_id VARCHAR, time BIGINT, v0 DOUBLE, v1 DOUBLE, v2 DOUBLE,
-                v3 DOUBLE, v4 DOUBLE, v5 DOUBLE
-            );
-            CREATE TABLE IF NOT EXISTS raw_metrics (target_id VARCHAR, time BIGINT, body BLOB);
-        ",
-        )?;
-        let rollup_columns = (0..METRICS)
-            .flat_map(|i| [format!("lo{i} DOUBLE"), format!("hi{i} DOUBLE")])
-            .collect::<Vec<_>>()
-            .join(",");
-        for table in ["rollup_10s", "rollup_60s"] {
-            connection.execute_batch(&format!(
-                "CREATE TABLE IF NOT EXISTS {table} (
-                target_id VARCHAR, time BIGINT, {rollup_columns}, PRIMARY KEY (target_id,time)
-            )"
-            ))?;
-        }
+        let mut connection = Connection::open(path)?;
+        migrate_series(&mut connection)?;
         let reader = connection.try_clone()?;
         Ok(Self {
             writer: Mutex::new(connection),
