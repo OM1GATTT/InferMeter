@@ -2,7 +2,7 @@
 
 ## 产品范围
 
-InferMeter 是面向自建推理服务的 Windows 11 桌面应用。用户填入 URL 后即可查看性能，按需启用 OpenAI 兼容网关。产品定位为单用户、本地优先，本地设计书位于 `docs/设计书.md`。采集与网关独立运行。产品范围以实例观测、轻量测速和请求排查为主。
+InferMeter 面向自建推理服务，提供 Windows 11 桌面应用和 Linux 无界面服务。用户填入 URL 后即可查看性能，按需启用 OpenAI 兼容网关。产品定位为单用户、本地优先，本地设计书位于 `docs/设计书.md`。采集与网关独立运行。产品范围以实例观测、轻量测速和请求排查为主。
 
 ## 界面语言
 
@@ -20,5 +20,5 @@ InferMeter 是面向自建推理服务的 Windows 11 桌面应用。用户填入
 
 ## 验证
 
-- 运行 `npm run build` 与 `cargo test --locked -p infermeter-core`。
+- 运行 `npm run build` 与 `cargo test --locked -p infermeter-core -p infermeter-server`。
 - 使用独立的桌面演示数据验证完整操作。检查中英文、浅色与深色、紧凑窗口，以及成功、空数据和失败状态。

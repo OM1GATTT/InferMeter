@@ -90,7 +90,7 @@ async fn fifty_clients_cannot_exceed_request_quota_and_settle_independent_keys()
         .unwrap();
     let gateway = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = gateway.local_addr().unwrap();
-    let _gateway = GatewayServer::serve(gateway, address.port(), facts.clone(), client.clone());
+    let _gateway = GatewayServer::serve(gateway, address, facts.clone(), client.clone());
     let endpoint = format!("http://{address}/v1/chat/completions");
 
     let shared = create_key("request limit", Some(20), None);

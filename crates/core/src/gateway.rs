@@ -2,7 +2,6 @@ use crate::{
     facts::{AdmissionDenied, AdmittedRequest, Facts, RequestResult},
     response::{ResponseReader, is_event_stream},
 };
-use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     body::Body,
@@ -14,12 +13,13 @@ use axum::{
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::{
-    net::{Ipv4Addr, SocketAddrV4},
+    net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 const HOP_HEADER: &str = "x-infermeter-hop";
 
@@ -30,8 +30,9 @@ struct Proxy {
 }
 
 pub struct GatewayServer {
-    pub port: u16,
+    pub address: SocketAddr,
     stop: CancellationToken,
+    task: JoinHandle<()>,
 }
 
 impl Drop for GatewayServer {
@@ -41,17 +42,31 @@ impl Drop for GatewayServer {
 }
 
 impl GatewayServer {
-    pub async fn bind(port: u16) -> Result<TcpListener> {
-        TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
-            .await
-            .with_context(|| format!("无法监听 127.0.0.1:{port}"))
+    pub(crate) fn stop(&self) {
+        self.stop.cancel();
     }
 
-    pub fn serve(listener: TcpListener, port: u16, facts: Arc<Facts>, client: Client) -> Self {
+    pub(crate) fn is_finished(&self) -> bool {
+        self.task.is_finished()
+    }
+
+    pub(crate) async fn drain(&mut self) {
+        self.stop();
+        if tokio::time::timeout(Duration::from_secs(8), &mut self.task)
+            .await
+            .is_err()
+        {
+            self.task.abort();
+        }
+    }
+
+    pub fn serve(
+        listener: TcpListener,
+        address: SocketAddr,
+        facts: Arc<Facts>,
+        client: Client,
+    ) -> Self {
         let router = Router::new()
-            .route("/api/status", get(admin_status))
-            .route("/api/instances", get(admin_instances))
-            .route("/api/usage", get(admin_usage))
             .route("/v1/models", get(models))
             .route("/v1/chat/completions", post(chat))
             .route("/v1/completions", post(completions))
@@ -61,49 +76,22 @@ impl GatewayServer {
             .with_state(Proxy { facts, client });
         let stop = CancellationToken::new();
         let shutdown = stop.clone();
-        tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, router)
+        let task = tokio::spawn(async move {
+            if axum::serve(listener, router)
                 .with_graceful_shutdown(shutdown.cancelled_owned())
                 .await
+                .is_err()
             {
-                eprintln!("InferMeter gateway: {error}");
+                tracing::error!(%address, "gateway listener failed");
             }
         });
-        Self { port, stop }
+        tracing::info!(%address, "gateway listening");
+        Self {
+            address,
+            stop,
+            task,
+        }
     }
-}
-
-async fn admin_status(State(proxy): State<Proxy>, headers: HeaderMap) -> ApiResult {
-    authorize_admin(&proxy, &headers)?;
-    Ok(Json(proxy.facts.gateway().map_err(internal)?).into_response())
-}
-
-async fn admin_instances(State(proxy): State<Proxy>, headers: HeaderMap) -> ApiResult {
-    authorize_admin(&proxy, &headers)?;
-    let cards = proxy
-        .facts
-        .targets()
-        .map_err(internal)?
-        .into_iter()
-        .map(|target| target.view)
-        .collect::<Vec<_>>();
-    Ok(Json(cards).into_response())
-}
-
-async fn admin_usage(State(proxy): State<Proxy>, headers: HeaderMap) -> ApiResult {
-    authorize_admin(&proxy, &headers)?;
-    Ok(Json(proxy.facts.usage().map_err(internal)?).into_response())
-}
-
-fn authorize_admin(proxy: &Proxy, headers: &HeaderMap) -> Result<(), ApiError> {
-    if !proxy
-        .facts
-        .authorize_admin(bearer(headers))
-        .map_err(internal)?
-    {
-        return Err(unauthorized());
-    }
-    Ok(())
 }
 
 async fn models(State(proxy): State<Proxy>, headers: HeaderMap) -> ApiResult {
@@ -153,7 +141,33 @@ async fn responses(
     forward(proxy, headers, body, "responses").await
 }
 
-async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &str) -> ApiResult {
+async fn forward(proxy: Proxy, headers: HeaderMap, body: Value, endpoint: &str) -> ApiResult {
+    let request_id = Uuid::new_v4();
+    let result = forward_request(proxy, headers, body, endpoint, request_id).await;
+    let mut response = match result {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::debug!(%request_id, endpoint, status = error.0.as_u16(), reason = error.1, "gateway request rejected or failed");
+            error.into_response()
+        }
+    };
+    response.headers_mut().insert(
+        "x-request-id",
+        request_id
+            .to_string()
+            .parse()
+            .expect("UUID is a valid header"),
+    );
+    Ok(response)
+}
+
+async fn forward_request(
+    proxy: Proxy,
+    headers: HeaderMap,
+    mut body: Value,
+    endpoint: &str,
+    request_id: Uuid,
+) -> ApiResult {
     let started = Instant::now();
     let token = bearer(&headers).ok_or_else(unauthorized)?;
     if headers.contains_key(HOP_HEADER) {
@@ -191,9 +205,11 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
                 ));
             }
         };
+    tracing::debug!(%request_id, ledger_id = id, target_id = %target.view.id, endpoint, "gateway request admitted");
     let mut ledger = Ledger {
         facts: proxy.facts,
         id,
+        request_id,
         started,
         result: RequestResult::default(),
         finished: false,
@@ -306,6 +322,7 @@ async fn forward(proxy: Proxy, headers: HeaderMap, mut body: Value, endpoint: &s
 struct Ledger {
     facts: Arc<Facts>,
     id: i64,
+    request_id: Uuid,
     started: Instant,
     result: RequestResult,
     finished: bool,
@@ -322,8 +339,14 @@ impl Ledger {
             .facts
             .finish(self.id, outcome, failure_kind, &self.result)
         {
-            Ok(()) => self.finished = true,
-            Err(error) => eprintln!("InferMeter ledger: {error}"),
+            Ok(()) => {
+                self.finished = true;
+                tracing::info!(request_id = %self.request_id, ledger_id = self.id, status = self.result.status,
+                    elapsed_ms = self.result.duration_ms, outcome, failure_kind, "gateway request settled");
+            }
+            Err(_) => {
+                tracing::error!(request_id = %self.request_id, ledger_id = self.id, "gateway settlement failed")
+            }
         }
     }
 }
@@ -366,8 +389,8 @@ fn unauthorized() -> ApiError {
     )
 }
 
-fn internal(error: anyhow::Error) -> ApiError {
-    eprintln!("InferMeter gateway: {error}");
+fn internal(_: anyhow::Error) -> ApiError {
+    tracing::error!("gateway storage operation failed");
     ApiError(
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal_error",

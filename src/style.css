@@ -273,6 +273,10 @@ code, .mono { font-family: "Cascadia Mono", Consolas, monospace; }
 .endpoint .icon-button { width: 27px; height: 27px; }
 .gateway-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .surface { background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 17px; padding: 14px 16px; min-width: 0; }
+.server-login { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+.server-login .surface { width: min(100%, 400px); padding: 22px; }
+.server-login .branding { padding: 0; margin-bottom: 20px; }
+.server-login .dialog-form { padding: 14px 0 0; }
 .surface-heading { display: flex; align-items: center; gap: 9px; }
 .surface-heading .button, .surface-heading > .muted { margin-left: auto; }
 .surface-heading > .muted { font-size: 11px; }

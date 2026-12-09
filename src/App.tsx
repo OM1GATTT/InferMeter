@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react"
-import { isTauri } from "@tauri-apps/api/core"
-import { Activity, ArrowUpRight, CheckCircle2, ChevronRight, LayoutDashboard, Network, Plus, Settings } from "lucide-react"
+import { useEffect, useState, type FormEvent } from "react"
+import { Activity, ArrowUpRight, CheckCircle2, ChevronRight, LayoutDashboard, LogOut, Network, Plus, Settings } from "lucide-react"
 import logo from "../assets/brand/icon.svg"
 import inverseLogo from "../assets/brand/icon-inverse.svg"
-import { api, collectionInterval, engines, type Card, type Dashboard, type Target, type Theme } from "./api"
+import { api, authenticateServer, clearServerToken, collectionInterval, connectedApp, engines, nativeApp, serverApp, type Card, type Dashboard, type Target, type Theme } from "./api"
 import { cardStatus, DashboardPanel } from "./Dashboard"
 import { demoCard, demoId } from "./demo"
 import { ConfirmDialog, TargetDialog } from "./Dialogs"
@@ -16,7 +15,7 @@ import { WindowControls } from "./WindowControls"
 type Page = "dashboard" | "gateway" | "settings"
 type Modal = { type: "add" } | { type: "edit" | "remove"; target: Target }
 
-const native = isTauri()
+const native = nativeApp
 const demo = demoCard()
 const emptyDashboard: Dashboard = { cards: [], storageError: null }
 const darkQuery = matchMedia("(prefers-color-scheme: dark)")
@@ -37,7 +36,44 @@ export default function App() {
     document.documentElement.lang = language
     localStorage.setItem("infermeter-language", language)
   }, [language])
-  return <LanguageContext value={language}><Workspace changeLanguage={setLanguage} /></LanguageContext>
+  return <LanguageContext value={language}>{serverApp ? <ServerAccess changeLanguage={setLanguage} /> : <Workspace changeLanguage={setLanguage} />}</LanguageContext>
+}
+
+function ServerAccess({ changeLanguage }: { changeLanguage: (language: Language) => void }) {
+  const { t } = useLocale()
+  const [ready, setReady] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    const reset = () => { setReady(false); setError("") }
+    window.addEventListener("infermeter-auth-required", reset)
+    return () => window.removeEventListener("infermeter-auth-required", reset)
+  }, [])
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const token = String(new FormData(form).get("token") ?? "").trim()
+    setBusy(true)
+    setError("")
+    try {
+      if (await authenticateServer(token)) { form.reset(); setReady(true) }
+      else setError(t("管理凭据无效。", "Invalid management token."))
+    } catch {
+      setError(t("无法连接 InferMeter 服务。", "Could not reach the InferMeter server."))
+    } finally { setBusy(false) }
+  }
+  if (ready) return <Workspace changeLanguage={changeLanguage} />
+  return <main className="server-login">
+    <section className="surface settings-section" aria-labelledby="server-access-title">
+      <div className="branding"><img src={logo} alt="" /><span>InferMeter</span></div>
+      <h1 id="server-access-title">{t("登录管理看板", "Sign in to the dashboard")}</h1>
+      <form className="dialog-form" onSubmit={submit}>
+        <label>{t("管理凭据", "Management token")}<input name="token" type="password" autoComplete="off" required maxLength={4096} disabled={busy} /></label>
+        {error && <div className="error-message" role="alert">{error}</div>}
+        <button className="button primary" disabled={busy}>{busy ? t("正在验证…", "Checking…") : t("登录", "Sign in")}</button>
+      </form>
+    </section>
+  </main>
 }
 
 function Workspace({ changeLanguage }: { changeLanguage: (language: Language) => void }) {
@@ -51,8 +87,8 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
   const [theme, setTheme] = useState<Theme>(initialTheme)
   const [systemDark, setSystemDark] = useState(darkQuery.matches)
   const [dashboard, setDashboard] = useState<Dashboard>(emptyDashboard)
-  const [loaded, setLoaded] = useState(!native)
-  const polling = usePoll(native ? api.dashboard : null, 1000)
+  const [loaded, setLoaded] = useState(!connectedApp)
+  const polling = usePoll(connectedApp ? api.dashboard : null, 1000)
   useEffect(() => {
     if (polling.data) { setDashboard(polling.data); setLoaded(true) }
   }, [polling.data])
@@ -112,6 +148,7 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
           <div className="topbar-actions">
             {page !== "settings" && <button className="button primary add-instance" onClick={add}><Plus size={17} />{addLabel}</button>}
             {native && <WindowControls notify={setToast} />}
+            {serverApp && <button className="icon-button" type="button" title={t("退出管理", "Sign out")} aria-label={t("退出管理", "Sign out")} onClick={clearServerToken}><LogOut size={17} /></button>}
           </div>
         </header>
         <div className="content">
@@ -126,7 +163,7 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
             card ? <DashboardPanel card={card} dark={dark} key={card.target.id} edit={() => setModal({ type: "edit", target: card.target })}
               remove={() => setModal({ type: "remove", target: card.target })} notify={setToast} /> : <div className="notice" role="status">{t("正在加载实例…", "Loading instances…")}</div>
           )}
-          {page === "gateway" && (native ? <GatewayPanel targets={cards.map((card) => card.target)} notify={setToast} configure={() => { setSettings("service"); setPage("settings") }} />
+          {page === "gateway" && (connectedApp ? <GatewayPanel targets={cards.map((card) => card.target)} notify={setToast} configure={() => { setSettings("service"); setPage("settings") }} />
             : <div className="notice">{t("请在 InferMeter 桌面应用中配置模型网关。", "Open the InferMeter desktop app to configure the model gateway.")}</div>)}
           {page === "settings" && <SettingsPanel page={settings} navigate={setSettings} native={native} theme={theme} changeTheme={setTheme}
             changeLanguage={(value) => { setToast(""); changeLanguage(value) }}
@@ -137,7 +174,7 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
       {toast && <div className="toast" role="status"><CheckCircle2 size={17} />{toast}</div>}
       {(modal?.type === "add" || modal?.type === "edit") && <TargetDialog close={close} defaultInterval={defaultInterval} target={modal.type === "edit" ? modal.target : undefined}
         persist={async (input, id) => {
-          if (!native) throw new Error(t("请在 InferMeter 桌面应用中添加实例。", "Open the InferMeter desktop app to add an instance."))
+          if (!connectedApp) throw new Error(t("请在 InferMeter 桌面应用中添加实例。", "Open the InferMeter desktop app to add an instance."))
           const target = await api.saveTarget(input, id)
           const data = await api.dashboard()
           setDashboard(data)

@@ -1,5 +1,42 @@
-import { Channel, invoke } from "@tauri-apps/api/core"
+import { Channel, invoke as tauriInvoke, isTauri } from "@tauri-apps/api/core"
 import type { Translate } from "./locale"
+
+export const nativeApp = isTauri()
+export const serverApp = !nativeApp && document.querySelector('meta[name="infermeter-server"]') !== null
+export const connectedApp = nativeApp || serverApp
+let managementToken = ""
+
+export function clearServerToken() {
+  managementToken = ""
+  window.dispatchEvent(new Event("infermeter-auth-required"))
+}
+
+export async function authenticateServer(token: string) {
+  const response = await fetch("/api/status", { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", redirect: "error" })
+  if (response.status === 401) return false
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  managementToken = token
+  return true
+}
+
+async function serverRequest(path: string, body: object) {
+  const response = await fetch(path, {
+    method: "POST", cache: "no-store", redirect: "error",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${managementToken}` },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    if (response.status === 401) clearServerToken()
+    const error = await response.json().catch(() => undefined)
+    throw new Error(error?.error ?? `HTTP ${response.status}`)
+  }
+  return response
+}
+
+async function invoke<T>(command: string, body: Record<string, unknown> = {}): Promise<T> {
+  if (!serverApp) return tauriInvoke<T>(command, body)
+  return (await serverRequest(`/api/commands/${command}`, body)).json()
+}
 
 export type Engine = "auto" | "vllm" | "sglang" | "strata" | "ninfer" | "llama_cpp"
 export type Point = [number, number | null]
@@ -57,7 +94,7 @@ export type Card = {
 }
 export type Dashboard = { cards: Card[]; storageError: string | null }
 export type History = { points: Point[][] }
-export type GatewayInput = { enabled: boolean; port: number; adminToken?: string }
+export type GatewayInput = { enabled: boolean; port: number; bindHost?: string; publicBaseUrl?: string }
 export type ModelRoute = { model: string; targetId: string; upstreamModel: string }
 export type KeyInput = { name: string; dailyRequests: number | null; dailyTokens: number | null }
 export type ClientKey = KeyInput & { id: string; prefix: string; revoked: boolean }
@@ -68,8 +105,60 @@ export type UsageRow = {
   durationMs: number | null; firstContentMs: number | null; failureKind: string | null
 }
 export type Gateway = {
-  config: { enabled: boolean; port: number; hasAdminToken: boolean }
-  listening: boolean; error: string | null; routes: ModelRoute[]; keys: ClientKey[]
+  config: { enabled: boolean; port: number; bindHost: string; publicBaseUrl: string | null }
+  listening: boolean; listenAddress: string | null; error: string | null; routes: ModelRoute[]; keys: ClientKey[]
+}
+
+export function gatewayAddress(gateway: Gateway) {
+  const { bindHost, port } = gateway.config
+  const host = bindHost.includes(":") ? `[${bindHost}]` : bindHost
+  return gateway.listenAddress ?? `${host}:${port}`
+}
+
+export function gatewayBaseUrl(gateway: Gateway) {
+  const { bindHost, publicBaseUrl } = gateway.config
+  if (publicBaseUrl) return publicBaseUrl.replace(/\/+$/, "")
+  if (bindHost === "0.0.0.0" || bindHost === "::") return null
+  if (serverApp && (bindHost.startsWith("127.") || bindHost === "::1") && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return null
+  return `http://${gatewayAddress(gateway)}/v1`
+}
+
+async function runWebBenchmark(id: string, targetId: string, input: BenchmarkInput, onProgress: (value: [number, number]) => void) {
+  const response = await serverRequest("/api/benchmarks/run", { id, targetId, input })
+  if (!response.body) throw new Error("Benchmark response is empty")
+  const stream = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ""
+  try {
+    for (;;) {
+      const { done, value } = await stream.read()
+      if (done) break
+      buffer += value
+      let newline = buffer.indexOf("\n")
+      while (newline >= 0) {
+        const event: { error?: string; result?: BenchmarkRun | null; progress?: [number, number] } = JSON.parse(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        if (event.error) throw new Error(event.error)
+        if (event.result !== undefined) return event.result
+        if (event.progress) onProgress(event.progress)
+        newline = buffer.indexOf("\n")
+      }
+    }
+    throw new Error("Benchmark response was interrupted")
+  } finally {
+    await stream.cancel().catch(() => undefined)
+  }
+}
+
+async function downloadRaw(id: string, start: number, end: number) {
+  const response = await serverRequest("/api/metrics/raw", { id, start, end })
+  const time = Number(response.headers.get("x-infermeter-scrape-time"))
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement("a")
+  link.href = url
+  link.download = `infermeter-${time}.prom`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  return time
 }
 
 export const api = {
@@ -79,12 +168,14 @@ export const api = {
   listTargetModels: (targetId: string) => invoke<Extract<CheckResult, { kind: "models" | "failed" }>>("list_target_models", { targetId }),
   benchmarks: (targetId: string) => invoke<BenchmarkHistory>("benchmarks", { targetId }),
   runBenchmark: (id: string, targetId: string, input: BenchmarkInput, onProgress: (value: [number, number]) => void) =>
-    invoke<BenchmarkRun | null>("run_benchmark", { id, targetId, input, progress: new Channel(onProgress) }),
+    serverApp ? runWebBenchmark(id, targetId, input, onProgress)
+      : invoke<BenchmarkRun | null>("run_benchmark", { id, targetId, input, progress: new Channel(onProgress) }),
   cancelBenchmark: (id: string) => invoke<void>("cancel_benchmark", { id }),
   saveBaseline: (targetId: string, runId: string) => invoke<void>("save_baseline", { targetId, runId }),
   deleteTarget: (id: string) => invoke<void>("delete_target", { id }),
   history: (id: string, start: number, end: number) => invoke<History>("history", { id, start, end, maxPoints: 920 }),
   exportRaw: (id: string, start: number, end: number, path: string) => invoke<number>("export_raw", { id, start, end, path }),
+  downloadRaw,
   gateway: () => invoke<Gateway>("gateway"),
   configureGateway: (input: GatewayInput) => invoke<void>("configure_gateway", { input }),
   saveRoute: (route: ModelRoute) => invoke<void>("save_route", { route }),
