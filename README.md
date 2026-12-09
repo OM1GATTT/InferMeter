@@ -1,5 +1,7 @@
 # InferMeter
 
+[English documentation](README.en.md)
+
 InferMeter 提供 Windows 11 桌面应用和 Linux 无界面服务。添加一个推理实例 URL 即可查看延迟、吞吐、KV 缓存占用和请求负载。模型网关可选启用，用同一个 OpenAI 兼容入口连接多个上游。
 
 ## Linux 服务
@@ -100,3 +102,13 @@ RTX 50 系列可用 Bonsai 2.5 模型套件下载权重、启动本机 NInfer �
 - `%LOCALAPPDATA%\com.infermeter.desktop` 存放 SQLite WAL 配置和用量账本，以及 DuckDB 时序数据。网关密钥与管理 token 以哈希保存。上游 Bearer 凭据存放于本机数据库，供采集和代理请求使用。
 - 完整采样与压缩的原始指标约保留 48 小时。归一化数据随后依次聚合到 10 秒桶（7 天内）和 60 秒桶（30 天内），保留每个指标的低点与高点。
 - 每次查询从 DuckDB 读取选中区间，按窗口保留峰谷，向每张 ECharts Canvas 图传输最多约 920 个点。原始抓取可单独导出。
+
+- 「导出指标」可下载选定区间的归一化时序 JSON。格式版本为 `schemaVersion: 1`，区间使用 UTC 毫秒 `[startMs, endMsExclusive)`，分辨率为原始采样、10 秒或 60 秒桶。桶的数据代表完整桶范围，`null` 表示缺测，导出保留实际的 0。单次导出上限为 30 天与 128 MiB。
+
+## 测试与发布
+
+- `npm test` 运行前端单元测试。先 `npm run build`，再运行 `npx playwright install chromium` 和 `npm run test:e2e`，验证演示界面和带鉴权的真实 Server HTTP 流程。Windows 上运行 Server 测试需能从 PATH 调用 Cargo。
+- GitHub 的 **Signed Windows release** 工作流从 `main` 构建。为 `windows-release` 环境配置 `WINDOWS_SIGNING_PFX`、`WINDOWS_SIGNING_PASSWORD`、`TAURI_SIGNING_PRIVATE_KEY` 和变量 `INFERMETER_UPDATER_PUBLIC_KEY`。若更新密钥有密码，设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。签名验证后，工作流会将安装器、签名、校验和与 `latest.json` 上传到草稿 Release。
+- 已安装的 Windows 客户端要先手动升级到包含正式更新公钥的版本。随后应用会自动检查更新，并在用户确认后下载安装。可在「设置 → 通用」手动检查。
+
+项目使用 [MIT 许可证](LICENSE)。第三方组件沿用各自的[授权条款](THIRD_PARTY.md)。

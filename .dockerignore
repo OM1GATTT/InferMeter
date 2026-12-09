@@ -20,3 +20,9 @@
 !package-lock.json
 !tsconfig.json
 !vite.config.ts
+!LICENSE
+!THIRD_PARTY.md
+!third-party/
+!third-party/**
+!scripts/
+!scripts/release-notices.mjs
