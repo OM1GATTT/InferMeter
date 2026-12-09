@@ -70,9 +70,9 @@ jobs:
           if-no-files-found: ignore
 
   frontend:
-    name: Frontend build
+    name: Frontend build and smoke tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +82,25 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      - run: npm test
       - run: npm run build
+      - name: Prepare Chromium and the headless test backend
+        run: |
+          npx playwright install --with-deps chromium
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+      - name: Run browser smoke tests
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
+        run: npm run test:e2e
+      - name: Upload browser failure details
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-smoke-failures
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
 
   desktop:
     name: Windows NSIS build

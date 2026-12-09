@@ -277,6 +277,7 @@ code, .mono { font-family: "Cascadia Mono", Consolas, monospace; }
 .server-login .surface { width: min(100%, 400px); padding: 22px; }
 .server-login .branding { padding: 0; margin-bottom: 20px; }
 .server-login .dialog-form { padding: 14px 0 0; }
+.recovery-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 12px auto; width: min(100%, 600px); }
 .surface-heading { display: flex; align-items: center; gap: 9px; }
 .surface-heading .button, .surface-heading > .muted { margin-left: auto; }
 .surface-heading > .muted { font-size: 11px; }

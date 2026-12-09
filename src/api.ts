@@ -152,16 +152,22 @@ async function runWebBenchmark(id: string, targetId: string, input: BenchmarkInp
 async function downloadRaw(id: string, start: number, end: number) {
   const response = await serverRequest("/api/metrics/raw", { id, start, end })
   const time = Number(response.headers.get("x-infermeter-scrape-time"))
-  const url = URL.createObjectURL(await response.blob())
-  const link = document.createElement("a")
-  link.href = url
-  link.download = `infermeter-${time}.prom`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  await downloadFile(response, `infermeter-${time}.prom`)
   return time
 }
 
+async function downloadFile(response: Response, name: string) {
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement("a")
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
 export const api = {
+  checkUpdate: () => tauriInvoke<{ configured: boolean; version: string | null }>("check_update"),
+  installUpdate: (version: string) => tauriInvoke<void>("install_update", { version }),
   dashboard: () => invoke<Dashboard>("dashboard"),
   saveTarget: (input: TargetInput, id?: string) => invoke<Target>("save_target", { input, id }),
   checkTarget: (input: TargetInput, kind: CheckKind, id?: string) => invoke<CheckResult>("check_target", { input, kind, id }),
@@ -175,6 +181,8 @@ export const api = {
   deleteTarget: (id: string) => invoke<void>("delete_target", { id }),
   history: (id: string, start: number, end: number) => invoke<History>("history", { id, start, end, maxPoints: 920 }),
   exportRaw: (id: string, start: number, end: number, path: string) => invoke<number>("export_raw", { id, start, end, path }),
+  exportMetrics: (id: string, start: number, end: number, path: string) => invoke<void>("export_metrics", { id, start, end, path }),
+  downloadMetrics: async (id: string, start: number, end: number) => downloadFile(await serverRequest("/api/metrics/json", { id, start, end }), `infermeter-metrics-${end}.json`),
   downloadRaw,
   gateway: () => invoke<Gateway>("gateway"),
   configureGateway: (input: GatewayInput) => invoke<void>("configure_gateway", { input }),
