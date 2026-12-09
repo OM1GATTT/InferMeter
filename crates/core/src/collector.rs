@@ -36,7 +36,8 @@ impl Drop for Job {
 pub struct Collector {
     client: Client,
     jobs: HashMap<String, Job>,
-    captures: mpsc::Sender<Capture>,
+    captures: Option<mpsc::Sender<Capture>>,
+    writer: Option<JoinHandle<()>>,
     pub storage_error: Arc<RwLock<Option<String>>>,
 }
 
@@ -44,11 +45,12 @@ impl Collector {
     pub fn new(client: Client, store: Arc<dyn SeriesStore>) -> Self {
         let (captures, queue) = mpsc::channel(64);
         let storage_error = Arc::new(RwLock::new(None));
-        tokio::spawn(write_batches(store, queue, storage_error.clone()));
+        let writer = tokio::spawn(write_batches(store, queue, storage_error.clone()));
         Self {
             client,
             jobs: HashMap::new(),
-            captures,
+            captures: Some(captures),
+            writer: Some(writer),
             storage_error,
         }
     }
@@ -56,16 +58,22 @@ impl Collector {
     pub fn replace(&mut self, target: Target) {
         let id = target.view.id.clone();
         self.remove(&id);
-        if target.view.enabled {
+        if let Some(captures) = self.captures.as_ref().filter(|_| target.view.enabled) {
             let reading = Arc::new(RwLock::new(Reading::default()));
             let task = tokio::spawn(poll_target(
                 self.client.clone(),
                 target,
                 reading.clone(),
-                self.captures.clone(),
+                captures.clone(),
             ));
             self.jobs.insert(id, Job { task, reading });
         }
+    }
+
+    pub(crate) fn stop(&mut self) -> Option<JoinHandle<()>> {
+        self.jobs.clear();
+        self.captures.take();
+        self.writer.take()
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -112,6 +120,9 @@ async fn poll_target(
         });
         let capture = match result {
             Ok((raw, duration, sample, counters)) => {
+                if offline {
+                    tracing::info!(target_id = %target.view.id, "collection recovered");
+                }
                 previous_time = Some(begin);
                 previous = counters;
                 offline = false;
@@ -129,6 +140,9 @@ async fn poll_target(
                 })
             }
             Err(error) => {
+                if !offline {
+                    tracing::warn!(target_id = %target.view.id, "collection failed");
+                }
                 set_error(&reading, error.to_string());
                 previous = Counters::default();
                 previous_time = None;
@@ -193,6 +207,10 @@ async fn write_batches(
                 }
             }
         };
-        *error.write().unwrap_or_else(|p| p.into_inner()) = result;
+        let mut state = error.write().unwrap_or_else(|p| p.into_inner());
+        if state.is_none() && result.is_some() {
+            tracing::error!("metrics storage operation failed");
+        }
+        *state = result;
     }
 }

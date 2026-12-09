@@ -10,6 +10,7 @@ use infermeter_core::{
 };
 use std::{path::PathBuf, sync::Arc};
 use tauri::{Manager, State, async_runtime, ipc::Channel};
+use tracing_subscriber::{EnvFilter, filter::filter_fn, prelude::*};
 
 type Desktop<'a> = State<'a, Arc<App>>;
 type Reply<T> = Result<T, String>;
@@ -157,6 +158,31 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|handle| {
             let path = handle.path().app_local_data_dir()?;
+            let logs = tracing_appender::rolling::Builder::new()
+                .rotation(tracing_appender::rolling::Rotation::DAILY)
+                .filename_prefix("infermeter")
+                .filename_suffix("jsonl")
+                .max_log_files(7)
+                .build(path.join("logs"))?;
+            let (writer, guard) = tracing_appender::non_blocking(logs);
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+            if tracing_subscriber::registry()
+                .with(filter)
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_writer(writer)
+                        .json()
+                        .with_filter(filter_fn(|metadata| {
+                            metadata.target().starts_with("infermeter")
+                        })),
+                )
+                .try_init()
+                .is_ok()
+            {
+                handle.manage(guard);
+            }
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "desktop starting");
             let app = async_runtime::block_on(App::open(&path))?;
             handle.manage(Arc::new(app));
             Ok(())

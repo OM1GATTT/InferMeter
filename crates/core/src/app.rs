@@ -5,7 +5,7 @@ use crate::{
     facts::{ClientKey, Facts, GatewayConfig, GatewayInput, ModelRoute},
     gateway::GatewayServer,
     probe::{self, CheckKind, CheckResult},
-    series::{DuckSeries, History, SeriesStore},
+    series::{DuckSeries, History, RawCapture, SeriesStore},
 };
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, redirect::Policy};
@@ -13,10 +13,12 @@ use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
+    net::SocketAddr,
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
+use tokio::net::TcpListener;
 
 pub struct App {
     pub facts: Arc<Facts>,
@@ -43,6 +45,8 @@ pub struct Dashboard {
 
 struct GatewayState {
     server: Option<GatewayServer>,
+    draining: Vec<GatewayServer>,
+    stopping: bool,
     error: Option<String>,
 }
 
@@ -51,6 +55,7 @@ struct GatewayState {
 pub struct GatewayOverview {
     pub config: GatewayConfig,
     pub listening: bool,
+    pub listen_address: Option<SocketAddr>,
     pub error: Option<String>,
     pub routes: Vec<ModelRoute>,
     pub keys: Vec<ClientKey>,
@@ -84,19 +89,25 @@ impl App {
         let config = facts.gateway()?;
         let mut gateway = GatewayState {
             server: None,
+            draining: Vec::new(),
+            stopping: false,
             error: None,
         };
         if config.enabled {
-            match GatewayServer::bind(config.port).await {
+            let address = SocketAddr::new(config.bind_host, config.port);
+            match bind_gateway(address, false).await {
                 Ok(listener) => {
                     gateway.server = Some(GatewayServer::serve(
                         listener,
-                        config.port,
+                        address,
                         facts.clone(),
                         client.clone(),
                     ))
                 }
-                Err(error) => gateway.error = Some(error.to_string()),
+                Err(error) => {
+                    tracing::warn!(%address, "configured gateway could not start");
+                    gateway.error = Some(error.to_string());
+                }
             }
         }
         Ok(Self {
@@ -138,6 +149,15 @@ impl App {
         Ok(Dashboard {
             cards,
             storage_error,
+        })
+    }
+
+    pub fn storage_ready(&self) -> bool {
+        self.collector().is_ok_and(|collector| {
+            collector
+                .storage_error
+                .read()
+                .is_ok_and(|error| error.is_none())
         })
     }
 
@@ -206,7 +226,7 @@ impl App {
                 }),
             "导出文件须为 .prom 或 .txt"
         );
-        let raw = self.series.raw(id, start, end)?;
+        let raw = self.raw_capture(id, start, end)?;
         let parent = path.parent().context("无法确定导出目录")?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent).context("无法创建导出文件")?;
         temporary.write_all(&raw.body).context("无法写入导出文件")?;
@@ -214,11 +234,21 @@ impl App {
         Ok(raw.time)
     }
 
+    pub fn raw_capture(&self, id: &str, start: i64, end: i64) -> Result<RawCapture> {
+        self.series.raw(id, start, end)
+    }
+
     pub async fn gateway(&self) -> Result<GatewayOverview> {
         let state = self.gateway.lock().await;
+        let listen_address = state
+            .server
+            .as_ref()
+            .filter(|server| !server.is_finished())
+            .map(|server| server.address);
         Ok(GatewayOverview {
             config: self.facts.gateway()?,
-            listening: state.server.is_some(),
+            listening: listen_address.is_some(),
+            listen_address,
             error: state.error.clone(),
             routes: self.facts.routes()?,
             keys: self.facts.keys()?,
@@ -227,25 +257,113 @@ impl App {
 
     pub async fn set_gateway(&self, input: GatewayInput) -> Result<()> {
         let mut state = self.gateway.lock().await;
+        ensure!(!state.stopping, "InferMeter is stopping");
         ensure!(input.port != 0, "端口须在 1–65535 之间");
-        let listener =
-            if input.enabled && state.server.as_ref().is_none_or(|s| s.port != input.port) {
-                Some(GatewayServer::bind(input.port).await?)
+        state.draining.retain(|server| !server.is_finished());
+        let previous = self.facts.gateway()?;
+        let address = SocketAddr::new(input.bind_host.unwrap_or(previous.bind_host), input.port);
+        let current = state
+            .server
+            .as_ref()
+            .filter(|server| !server.is_finished())
+            .map(|server| server.address);
+        let same_port = input.enabled
+            && current.is_some_and(|old| old != address && old.port() == address.port());
+        if same_port {
+            retire_gateway(&mut state);
+        }
+        let configured = async {
+            let listener = if input.enabled && current != Some(address) {
+                Some(bind_gateway(address, same_port).await?)
             } else {
                 None
             };
-        let config = self.facts.set_gateway(input)?;
+            self.facts
+                .set_gateway(input)
+                .map(|config| (listener, config.enabled))
+        }
+        .await;
+        let (listener, enabled) = match configured {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(old) = current.filter(|_| same_port) {
+                    match bind_gateway(old, true).await {
+                        Ok(listener) => {
+                            state.server = Some(GatewayServer::serve(
+                                listener,
+                                old,
+                                self.facts.clone(),
+                                self.client.clone(),
+                            ))
+                        }
+                        Err(restore) => {
+                            state.error = Some(restore.to_string());
+                            return Err(error.context(format!(
+                                "Previous gateway listener could not be restored: {restore}"
+                            )));
+                        }
+                    }
+                }
+                return Err(error);
+            }
+        };
         if let Some(listener) = listener {
+            retire_gateway(&mut state);
             state.server = Some(GatewayServer::serve(
                 listener,
-                config.port,
+                address,
                 self.facts.clone(),
                 self.client.clone(),
             ));
-        } else if !config.enabled {
-            state.server = None;
+        } else if !enabled {
+            retire_gateway(&mut state);
         }
         state.error = None;
         Ok(())
+    }
+
+    pub async fn shutdown(&self) {
+        let mut state = self.gateway.lock().await;
+        state.stopping = true;
+        retire_gateway(&mut state);
+        let mut pending = tokio::task::JoinSet::new();
+        for mut server in state.draining.drain(..) {
+            pending.spawn(async move { server.drain().await });
+        }
+        drop(state);
+        let writer = self
+            .collector()
+            .ok()
+            .and_then(|mut collector| collector.stop());
+        if let Some(writer) = writer {
+            let _ = writer.await;
+        }
+        while pending.join_next().await.is_some() {}
+    }
+}
+
+fn retire_gateway(state: &mut GatewayState) {
+    if let Some(server) = state.server.take() {
+        server.stop();
+        state.draining.push(server);
+    }
+}
+
+async fn bind_gateway(address: SocketAddr, retry: bool) -> Result<TcpListener> {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
+    loop {
+        match TcpListener::bind(address).await {
+            Ok(listener) => return Ok(listener),
+            Err(error)
+                if retry
+                    && error.kind() == std::io::ErrorKind::AddrInUse
+                    && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("Unable to listen on {address}"));
+            }
+        }
     }
 }
