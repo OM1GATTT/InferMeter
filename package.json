@@ -3,8 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
+    "test": "vitest run",
+    "test:e2e": "playwright test",
     "dev": "vite --host localhost",
     "build": "tsc --noEmit && vite build",
     "desktop:dev": "node scripts/desktop.mjs dev",
@@ -24,11 +28,14 @@
     "react-dom": "^19.2.9"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2.13.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^26.1.0",
     "typescript": "~6.0.3",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

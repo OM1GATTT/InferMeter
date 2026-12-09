@@ -205,15 +205,23 @@ export function RangeDialog({ start, end, close, pick }: {
 }
 
 export function ExportDialog({ target, start, end, close, done }: {
-  target: Target; start: number; end: number; close: () => void; done: (time: number) => void
+  target: Target; start: number; end: number; close: () => void; done: (time: number | null) => void
 }) {
   const { language, t } = useLocale()
   const { busy, error, run } = useAction()
+  const [format, setFormat] = useState<"prom" | "json">("prom")
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const value = new FormData(event.currentTarget).get("time")
     const time = Math.min(end, new Date(String(value)).getTime() + 999)
     void run(async () => {
+      if (format === "json") {
+        if (serverApp) { await api.downloadMetrics(target.id, start, end); done(null); return }
+        const path = await save({ title: t("导出指标 JSON", "Export metrics JSON"), defaultPath: `infermeter-metrics-${end}.json`, filters: [{ name: "JSON", extensions: ["json"] }] })
+        if (path) { await api.exportMetrics(target.id, start, end, path); done(null) }
+        return
+      }
+      if (!Number.isFinite(time) || time <= start) throw new Error(t("请选择有效的截止时间。", "Select a valid cutoff time."))
       if (serverApp) { done(await api.downloadRaw(target.id, start, time)); return }
       const path = await save({
         title: t("导出 Prometheus 原始指标", "Export raw Prometheus metrics"),
@@ -224,13 +232,17 @@ export function ExportDialog({ target, start, end, close, done }: {
     })
   }
   return (
-    <Dialog title={t("导出原始指标", "Export raw metrics")} close={() => { if (!busy) close() }}>
+    <Dialog title={t("导出指标", "Export metrics")} close={() => { if (!busy) close() }}>
       <form className="dialog-form" onSubmit={submit}>
-        <p className="muted">{t(`导出「${target.name}」在所选时间之前最近一次抓取的 Prometheus 文本。原始抓取保留约 48 小时。`, `Export the latest Prometheus scrape for “${target.name}” at or before the selected time. Raw scrapes are retained for about 48 hours.`)}</p>
-        <label>{t("抓取截止时间", "Scrape cutoff time")}
+        <label>{t("格式", "Format")}<select disabled={busy} value={format} onChange={(event) => setFormat(event.target.value === "json" ? "json" : "prom")}>
+          <option value="prom">{t("Prometheus 原文", "Raw Prometheus")}</option>
+          <option value="json">{t("归一化指标 JSON", "Normalized metrics JSON")}</option>
+        </select></label>
+        <p className="muted">{format === "json" ? t("导出所选区间内保留的归一化样本和聚合桶。", "Export retained samples and aggregate buckets for the selected range.") : t(`导出「${target.name}」在所选时间之前最近一次抓取的 Prometheus 文本。原始抓取保留约 48 小时。`, `Export the latest Prometheus scrape for “${target.name}” at or before the selected time. Raw scrapes are retained for about 48 hours.`)}</p>
+        {format === "prom" && <label>{t("抓取截止时间", "Scrape cutoff time")}
           <input type="datetime-local" name="time" required step={1} defaultValue={dateInput(end)} min={dateInput(start)} max={dateInput(end)} />
-          <small>{dateTime(start, language)} — {dateTime(end, language)}</small>
-        </label>
+        </label>}
+        <small>{dateTime(start, language)} — {dateTime(end, language)}</small>
         {error && <div className="error-message" role="alert">{error}</div>}
         <footer className="dialog-footer">
           <button className="button secondary" type="button" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>

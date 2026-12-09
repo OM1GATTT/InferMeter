@@ -5,6 +5,7 @@ import { BenchmarkPanel } from "./Benchmark"
 import { Charts } from "./Charts"
 import { demoId, demoRange } from "./demo"
 import { ExportDialog, RangeDialog } from "./Dialogs"
+import { ErrorBoundary } from "./ErrorBoundary"
 import { type Translate, useLocale } from "./locale"
 import { usePoll } from "./usePoll"
 
@@ -56,7 +57,7 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
   const removeLabel = t("移除实例", "Remove instance")
   const historyLabel = t("选择历史时间范围", "Select historical range")
   const pauseLabel = pausedAt ? t("恢复刷新", "Resume updates") : t("暂停刷新", "Pause updates")
-  const exportLabel = t("导出原始指标", "Export raw metrics")
+  const exportLabel = t("导出指标", "Export metrics")
   const trendHint = pausedAt ? `${t("固定于", "Paused at")} ${dateTime(pausedAt, language)}`
     : isDemo ? t("示例曲线用于预览，添加实例即可开始采集。", "Add an instance to start collecting live metrics.") : null
 
@@ -104,7 +105,7 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
           </div>
         </div>
         {error && <div className="error-message" role="alert">{error}</div>}
-        <Charts history={current?.history.points} sample={sample} loading={!current && !error} dark={dark} start={start} end={end} />
+        <ErrorBoundary area="charts"><Charts history={current?.history.points} sample={sample} loading={!current && !error} dark={dark} start={start} end={end} /></ErrorBoundary>
       </section>
       {!isDemo && <BenchmarkPanel target={card.target} open={benchOpen} reopen={() => setBenchOpen(true)} close={() => setBenchOpen(false)} notify={notify} />}
       {pickingRange && <RangeDialog start={start} end={end} close={() => setPickingRange(false)} pick={(from, to) => {
@@ -114,6 +115,7 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
       }} />}
       {exportRange && <ExportDialog target={card.target} {...exportRange} close={() => setExportRange(null)} done={(time) => {
         setExportRange(null)
+        if (time === null) { notify(t("已导出指标 JSON", "Metrics JSON exported")); return }
         const stamp = dateTime(time, language)
         notify(t(`已导出 ${stamp} 的原始指标`, `Raw metrics from ${stamp} exported`))
       }} />}
