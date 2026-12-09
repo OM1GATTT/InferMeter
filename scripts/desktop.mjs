@@ -83,14 +83,17 @@ if (mode === "dev") {
   const resources = { [destination]: "duckdb.dll", [join(import.meta.dirname, "../LICENSE")]: "LICENSE" }
   if (process.env.INFERMETER_NOTICES_PATH) resources[process.env.INFERMETER_NOTICES_PATH] = "THIRD-PARTY-NOTICES.txt"
   const bundle = { resources }
+  const bundleConfig = { bundle }
   const thumbprint = process.env.WINDOWS_CERTIFICATE_THUMBPRINT
   if (thumbprint) {
     bundle.windows = { certificateThumbprint: thumbprint, digestAlgorithm: "sha256", timestampUrl: "http://timestamp.digicert.com", tsp: true }
   }
   if (process.env.TAURI_SIGNING_PRIVATE_KEY) {
-    if (!process.env.INFERMETER_UPDATER_PUBLIC_KEY) throw new Error("Set INFERMETER_UPDATER_PUBLIC_KEY for signed updates.")
+    const pubkey = process.env.INFERMETER_UPDATER_PUBLIC_KEY?.trim()
+    if (!pubkey) throw new Error("Set INFERMETER_UPDATER_PUBLIC_KEY for signed updates.")
     bundle.createUpdaterArtifacts = true
+    bundleConfig.plugins = { updater: { pubkey } }
   }
-  writeFileSync(config, JSON.stringify({ bundle }))
+  writeFileSync(config, JSON.stringify(bundleConfig))
   run(process.execPath, [tauri, "bundle", "--config", config])
 }
