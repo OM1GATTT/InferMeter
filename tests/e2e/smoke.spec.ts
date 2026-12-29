@@ -53,6 +53,9 @@ test("headless dashboard authenticates, recovers a failed history request, and d
   await page.unroute(route)
   await page.getByRole("button", { name: "5 min", exact: true }).click()
   await expect(page.getByText("Fixture history unavailable")).toHaveCount(0)
+  // Live readings can precede the first persisted batch used by history and export.
+  const running = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Running requests" }) })
+  await expect(running.locator(".metric-plot.has-chart")).toBeVisible()
   await page.getByRole("button", { name: "Export metrics", exact: true }).click()
   await page.getByLabel("Format").selectOption("json")
   const downloaded = page.waitForEvent("download")
