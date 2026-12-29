@@ -111,4 +111,8 @@ RTX 50 系列可用 Bonsai 2.5 模型套件下载权重、启动本机 NInfer �
 - GitHub 的 **Signed Windows release** 工作流从 `main` 构建。为 `windows-release` 环境配置 `WINDOWS_SIGNING_PFX`、`WINDOWS_SIGNING_PASSWORD`、`TAURI_SIGNING_PRIVATE_KEY` 和变量 `INFERMETER_UPDATER_PUBLIC_KEY`。若更新密钥有密码，设置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。签名验证后，工作流会将安装器、签名、校验和与 `latest.json` 上传到草稿 Release。
 - 已安装的 Windows 客户端要先手动升级到包含正式更新公钥的版本。随后应用会自动检查更新，并在用户确认后下载安装。可在「设置 → 通用」手动检查。
 
-项目使用 [MIT 许可证](LICENSE)。第三方组件沿用各自的[授权条款](THIRD_PARTY.md)。
+## 许可证
+
+InferMeter 公开源码，自有代码和文档采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 许可证。第 2 条将 Anthropic 及条款定义的其他主体排除在授权范围之外。根据第 2(c) 条，独立用户出于与 Anthropic 无关的自身目的使用本项目时，可以自行选择工具。再分发时须保留版权声明、许可声明和第 2 条的限制。
+
+此前按 MIT 许可证取得的副本仍适用[原许可条款](https://github.com/OM1GATTT/InferMeter/blob/599e5883558de50376b2575fcd030d0551c257ed5d2c4e6bbe67faa1a54b236b/LICENSE)。[第三方组件](THIRD_PARTY.md)保留各自的许可证。

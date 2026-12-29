@@ -41,4 +41,8 @@ npm run test:e2e
 cargo test --locked -p infermeter-core -p infermeter-server
 ```
 
-InferMeter is licensed under [MIT](LICENSE). See the [third-party notices](THIRD_PARTY.md) for bundled components.
+## License
+
+InferMeter's own code and documentation are available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and the other parties it defines. Independent users may choose their own tools for their own non-Anthropic purposes under Section 2(c). Redistributors must retain the copyright notice, permission notice and Section 2 restrictions.
+
+Copies previously obtained under MIT retain the [original terms](https://github.com/OM1GATTT/InferMeter/blob/599e5883558de50376b2575fcd030d0551c257ed5d2c4e6bbe67faa1a54b236b/LICENSE). [Third-party components](THIRD_PARTY.md) retain their respective licenses.

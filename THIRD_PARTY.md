@@ -1,6 +1,6 @@
 # InferMeter third-party notices
 
-InferMeter's own source code is licensed under MIT. Linked or bundled third-party components keep their own licenses and notices.
+InferMeter's own code and documentation are licensed under the MIT + NO CLAUDE License (MITNC-1.0). See the accompanying LICENSE file. Linked or bundled third-party components keep their own licenses and notices.
 
 - DuckDB is linked as a native library. Its upstream MIT notice is included with release artifacts. [DuckDB license](https://github.com/duckdb/duckdb/blob/v2.0.1/LICENSE)
 - Inter is distributed via Fontsource under the SIL Open Font License. The build's frontend notice includes the full font license.

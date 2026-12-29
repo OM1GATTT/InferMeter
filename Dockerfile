@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM --platform=$BUILDPLATFORM node:22.18.0-bookworm-slim AS frontend
 WORKDIR /build
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json LICENSE ./
 RUN npm ci
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src ./src
@@ -13,7 +13,7 @@ RUN npm run build && node scripts/release-notices.mjs /build/frontend-notices.tx
 
 FROM rust:1.100.1-trixie AS backend
 WORKDIR /build
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock LICENSE ./
 COPY .cargo ./.cargo
 COPY crates ./crates
 COPY src-tauri/Cargo.toml src-tauri/build.rs ./src-tauri/
