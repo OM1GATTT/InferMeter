@@ -107,9 +107,15 @@ export function Charts({ history, sample, loading, dark, start, end }: {
   const format = chartFormats[language]
   const [expanded, setExpanded] = useState<string | null>(null)
   const expandButtons = useRef<(HTMLButtonElement | null)[]>([])
+  // A missing live metric may still have historical observations, including zero.
+  const unavailable = metrics.filter((metric, index) =>
+    sample?.supported?.[index] === false && expanded !== metric.key &&
+    !history?.[index]?.some(([, value]) => value != null))
   return (
+    <>
     <div className="metric-grid">
       {metrics.map((metric, index) => {
+        if (unavailable.includes(metric)) return null
         const Icon = metric.icon
         const title = t(metric.title[0], metric.title[1])
         const definition = t(metric.definition[0], metric.definition[1])
@@ -128,9 +134,7 @@ export function Charts({ history, sample, loading, dark, start, end }: {
         const formatValue = (number: number) => `${format.value(number)} ${unit}`.trimEnd()
         const peak = count || metric.key === "throughput"
           ? points.reduce((maximum, [, point]) => Math.max(maximum, point ?? 0), 0) : 0
-        const unsupported = sample?.supported?.[index] === false
-        const emptyLabel = unsupported ? t("上游未提供此指标", "Unavailable from upstream")
-          : loading ? t("正在加载曲线…", "Loading chart…") : t("区间内暂无观测", "No observations in range")
+        const emptyLabel = loading ? t("正在加载曲线…", "Loading chart…") : t("区间内暂无观测", "No observations in range")
         const plot = { points, dark, color, unit, count, start, end, format }
         return (
           <article className="metric" key={metric.key}>
@@ -174,5 +178,10 @@ export function Charts({ history, sample, loading, dark, start, end }: {
         )
       })}
     </div>
+    {unavailable.length > 0 && <div className="metric-unavailable" role="status">
+      <span>{t("上游未提供以下指标", "Not provided by the upstream")}</span>
+      {unavailable.map((metric) => <b key={metric.key}>{t(metric.title[0], metric.title[1])}</b>)}
+    </div>}
+    </>
   )
 }

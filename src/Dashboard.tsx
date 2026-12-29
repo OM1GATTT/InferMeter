@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react"
-import { Activity, ArrowDownToLine, CalendarDays, CirclePause, CirclePlay, Gauge, Pencil, Radio, Trash2 } from "lucide-react"
+import { ArrowDownToLine, CalendarDays, CirclePause, CirclePlay, Gauge, Pencil, Trash2 } from "lucide-react"
 import { api, dateTime, engines, type Card } from "./api"
 import { BenchmarkPanel } from "./Benchmark"
 import { Charts } from "./Charts"
@@ -29,9 +29,16 @@ type Props = {
   card: Card; dark: boolean; edit: () => void; remove: () => void; notify: (message: string) => void
 }
 
-export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
-  const { language, t } = useLocale()
+export function DashboardPanel(props: Props) {
+  // Only the selected duration is shared across instances.
   const [range, setRange] = useState<number>(ranges[0].ms)
+  return <InstanceDashboard key={props.card.target.id} {...props} range={range} setRange={setRange} />
+}
+
+function InstanceDashboard({ card, dark, edit, remove, notify, range, setRange }: Props & {
+  range: number; setRange: (duration: number) => void
+}) {
+  const { language, t } = useLocale()
   const [pausedAt, setPausedAt] = useState<number | null>(null)
   const [benchOpen, setBenchOpen] = useState(false)
   const [pickingRange, setPickingRange] = useState(false)
@@ -64,12 +71,13 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
   return (
     <>
       <section className="instance-hero" aria-label={currentInstance}>
-        <div className="hero-pattern" aria-hidden="true"><div className="hero-orbit first" /><div className="hero-orbit second" /><div className="hero-orbit third" /><div className="hero-icon"><Activity size={55} strokeWidth={1.55} /></div></div>
         <div className="hero-info">
-          <div className="hero-label"><Radio size={16} /> {currentInstance} <span className={`status ${status.color}`}><i />{status.text}</span></div>
-          <h2 className="hero-title">{card.target.name}</h2>
-          <div className="hero-url" title={card.target.metricsUrl}>{card.target.metricsUrl}</div>
+          <div className="hero-label">
+            <h2 className="hero-title">{card.target.name}</h2>
+            <span className={`status ${status.color}`}><i />{status.text}</span>
+          </div>
           <div className="hero-meta">
+            <span className="hero-url" title={card.target.metricsUrl}>{card.target.metricsUrl}</span><i />
             <span>{engine === "auto" ? t("自动识别", engines.auto) : engines[engine]}</span><i />
             <span>{t(`每 ${interval} ms 抓取`, `Every ${interval} ms`)}</span>
             {scrapeMs && !isDemo && <><i /><span>{t(`抓取耗时 ${scrapeMs} ms`, `Scrape took ${scrapeMs} ms`)}</span></>}

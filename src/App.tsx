@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react"
-import { Activity, ArrowUpRight, CheckCircle2, ChevronRight, LayoutDashboard, LogOut, Network, Plus, Settings } from "lucide-react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import { CheckCircle2, ChevronRight, LayoutDashboard, LogOut, Network, Plus, Settings } from "lucide-react"
 import logo from "../assets/brand/icon.svg"
 import inverseLogo from "../assets/brand/icon-inverse.svg"
 import { api, authenticateServer, clearServerToken, collectionInterval, connectedApp, engines, nativeApp, serverApp, type Card, type Dashboard, type Target, type Theme } from "./api"
@@ -80,6 +80,8 @@ function ServerAccess({ changeLanguage }: { changeLanguage: (language: Language)
 function Workspace({ changeLanguage }: { changeLanguage: (language: Language) => void }) {
   const { t } = useLocale()
   const [page, setPage] = useState<Page>("dashboard")
+  const contentScroll = useRef<HTMLDivElement>(null)
+  useEffect(() => { contentScroll.current?.scrollTo(0, 0) }, [page])
   const [settings, setSettings] = useState<SettingsPage>("general")
   const [defaultInterval, setDefaultInterval] = useState(initialInterval)
   const [selected, setSelected] = useState<string>()
@@ -145,23 +147,25 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
       </aside>
       <main className="main">
         <header className={page === "settings" ? "topbar settings-topbar" : "topbar"} data-tauri-drag-region={native ? "deep" : undefined}>
-          <div className="breadcrumb"><span>{t("工作区", "Workspace")}</span><ChevronRight size={13} /><span>{pageTitle}</span></div>
+          <div className="breadcrumb">
+            <span>{t("工作区", "Workspace")}</span><ChevronRight size={13} />
+            {page === "dashboard" ? <h1>{pageTitle}</h1> : <span>{pageTitle}</span>}
+          </div>
           <div className="topbar-actions">
             {page !== "settings" && <button className="button primary add-instance" onClick={add}><Plus size={17} />{addLabel}</button>}
             {native && <WindowControls notify={setToast} />}
             {serverApp && <button className="icon-button" type="button" title={t("退出管理", "Sign out")} aria-label={t("退出管理", "Sign out")} onClick={clearServerToken}><LogOut size={17} /></button>}
           </div>
         </header>
-        <div className="content">
-          <div className="page-heading">
+        <div className="content-scroll" ref={contentScroll}><div className="content">
+          {page !== "dashboard" && <div className="page-heading">
             <h1>{pageTitle}</h1>
-            {page === "dashboard" && <p>{t("查看推理实例的实时延迟、吞吐与负载。", "Track live latency, throughput, and load across inference instances.")}</p>}
             {page === "gateway" && <p>{t("通过一个 OpenAI 兼容入口连接多个推理实例。", "Connect multiple inference instances through one OpenAI-compatible endpoint.")}</p>}
-          </div>
+          </div>}
           {polling.error && <div className="error-message" role="alert">{polling.error}</div>}
           {dashboard.storageError && <div className="error-message" role="alert">{dashboard.storageError}</div>}
           {page === "dashboard" && (
-            card ? <DashboardPanel card={card} dark={dark} key={card.target.id} edit={() => setModal({ type: "edit", target: card.target })}
+            card ? <DashboardPanel card={card} dark={dark} edit={() => setModal({ type: "edit", target: card.target })}
               remove={() => setModal({ type: "remove", target: card.target })} notify={setToast} /> : <div className="notice" role="status">{t("正在加载实例…", "Loading instances…")}</div>
           )}
           {page === "gateway" && (connectedApp ? <GatewayPanel targets={cards.map((card) => card.target)} notify={setToast} configure={() => { setSettings("service"); setPage("settings") }} />
@@ -171,7 +175,7 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
             interval={defaultInterval} changeInterval={(value) => { localStorage.setItem("infermeter-collection-interval", String(value)); setDefaultInterval(value) }} cards={cards} loaded={loaded}
             add={add} edit={(target) => setModal({ type: "edit", target })} notify={setToast} />}
           {native && <DesktopUpdates visible={page === "settings" && settings === "general"} />}
-        </div>
+        </div></div>
       </main>
       {toast && <div className="toast" role="status"><CheckCircle2 size={17} />{toast}</div>}
       {(modal?.type === "add" || modal?.type === "edit") && <TargetDialog close={close} defaultInterval={defaultInterval} target={modal.type === "edit" ? modal.target : undefined}
@@ -203,8 +207,7 @@ function InstanceLink({ item, active, select }: { item: Card; active: boolean; s
   const engine = item.reading.latest?.engine ?? item.target.engine
   return <button type="button" className={`instance-link ${active ? "active" : ""}`} onClick={select}
     aria-current={active ? "true" : undefined} title={`${item.target.name} · ${status.text}`}>
-    <span className={`instance-dot ${status.color}`}><Activity size={15} /></span>
-    <span className="instance-text"><strong>{item.target.name}</strong><small>{item.target.id === demoId ? t("演示数据", "Sample data") : engine === "auto" ? t("自动识别", engines.auto) : engines[engine]}</small></span>
-    {active && <ArrowUpRight className="instance-arrow" size={14} />}
+    <span className={`instance-dot ${status.color}`} aria-hidden="true" />
+    <span className="instance-text"><strong>{item.target.name}</strong><small>{item.target.id === demoId ? t("演示数据", "Sample data") : `${engine === "auto" ? t("自动识别", engines.auto) : engines[engine]} · ${status.text}`}</small></span>
   </button>
 }
