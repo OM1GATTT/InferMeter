@@ -24,6 +24,8 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
+/docs/
+
 /model-kits/models/
 /model-kits/runtime/
 /model-kits/state/

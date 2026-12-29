@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react"
-import { Activity, ArrowDownToLine, CalendarDays, CirclePause, CirclePlay, Pencil, Radio, Trash2 } from "lucide-react"
+import { Activity, ArrowDownToLine, CalendarDays, CirclePause, CirclePlay, Gauge, Pencil, Radio, Trash2 } from "lucide-react"
 import { api, dateTime, engines, type Card } from "./api"
+import { BenchmarkPanel } from "./Benchmark"
 import { Charts } from "./Charts"
 import { demoId, demoRange } from "./demo"
 import { ExportDialog, RangeDialog } from "./Dialogs"
@@ -31,6 +32,7 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
   const { language, t } = useLocale()
   const [range, setRange] = useState<number>(ranges[0].ms)
   const [pausedAt, setPausedAt] = useState<number | null>(null)
+  const [benchOpen, setBenchOpen] = useState(false)
   const [pickingRange, setPickingRange] = useState(false)
   const [exportRange, setExportRange] = useState<{ start: number; end: number } | null>(null)
   const isDemo = card.target.id === demoId
@@ -73,6 +75,9 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
           </div>
         </div>
         {!isDemo && <div className="hero-actions">
+          <button className="button secondary benchmark-entry" type="button" onClick={() => setBenchOpen(true)}>
+            <Gauge size={16} />{t("测速", "Benchmark")}
+          </button>
           <button className="icon-button" onClick={edit} aria-label={editLabel} title={editLabel}><Pencil size={16} /></button>
           <button className="icon-button" onClick={remove} aria-label={removeLabel} title={removeLabel}><Trash2 size={16} /></button>
         </div>}
@@ -101,6 +106,7 @@ export function DashboardPanel({ card, dark, edit, remove, notify }: Props) {
         {error && <div className="error-message" role="alert">{error}</div>}
         <Charts history={current?.history.points} sample={sample} loading={!current && !error} dark={dark} start={start} end={end} />
       </section>
+      {!isDemo && <BenchmarkPanel target={card.target} open={benchOpen} reopen={() => setBenchOpen(true)} close={() => setBenchOpen(false)} notify={notify} />}
       {pickingRange && <RangeDialog start={start} end={end} close={() => setPickingRange(false)} pick={(from, to) => {
         setRange(to - from)
         setPausedAt(to)

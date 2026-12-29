@@ -1,8 +1,10 @@
 use crate::{
+    benchmark::{self, BenchmarkInput, BenchmarkJob, BenchmarkRun},
     collector::{Collector, Reading},
-    config::{TargetInput, TargetView},
+    config::{Target, TargetInput, TargetView},
     facts::{ClientKey, Facts, GatewayConfig, GatewayInput, ModelRoute},
     gateway::GatewayServer,
+    probe::{self, CheckKind, CheckResult},
     series::{DuckSeries, History, SeriesStore},
 };
 use anyhow::{Context, Result, ensure};
@@ -22,6 +24,7 @@ pub struct App {
     collector: Mutex<Collector>,
     client: Client,
     gateway: tokio::sync::Mutex<GatewayState>,
+    benchmark: BenchmarkJob,
     _lease: File,
 }
 
@@ -102,6 +105,7 @@ impl App {
             client,
             collector: Mutex::new(collector),
             gateway: tokio::sync::Mutex::new(gateway),
+            benchmark: BenchmarkJob::default(),
             _lease: lease,
         })
     }
@@ -135,6 +139,42 @@ impl App {
             cards,
             storage_error,
         })
+    }
+
+    pub async fn check_target(
+        &self,
+        id: Option<&str>,
+        input: TargetInput,
+        kind: CheckKind,
+    ) -> Result<CheckResult> {
+        let previous = id.map(|id| self.facts.target(id)).transpose()?;
+        let target = Target::from_input(input, previous)?;
+        Ok(probe::check(&self.client, &target, kind).await)
+    }
+
+    pub async fn list_target_models(&self, target_id: &str) -> Result<CheckResult> {
+        let target = self.facts.target(target_id)?;
+        Ok(probe::check(&self.client, &target, CheckKind::Models).await)
+    }
+
+    pub async fn run_benchmark(
+        &self,
+        id: String,
+        target_id: &str,
+        input: BenchmarkInput,
+        progress: impl Fn(u8, u8),
+    ) -> Result<Option<BenchmarkRun>> {
+        let job = self.benchmark.start(id)?;
+        let target = self.facts.target(target_id)?;
+        let run = benchmark::measure(&self.client, &target, input, &job.cancel, progress).await?;
+        if let Some(run) = &run {
+            self.facts.save_benchmark(target_id, run)?;
+        }
+        Ok(run)
+    }
+
+    pub fn cancel_benchmark(&self, id: &str) -> Result<()> {
+        self.benchmark.cancel(id)
     }
 
     pub fn save_target(&self, id: Option<&str>, input: TargetInput) -> Result<TargetView> {

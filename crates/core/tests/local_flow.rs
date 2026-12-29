@@ -7,8 +7,10 @@ use axum::{
 };
 use infermeter_core::{
     app::App,
+    benchmark::{BenchmarkInput, CacheCondition},
     config::{Engine, TargetInput, now_ms},
-    facts::{GatewayInput, KeyInput, ModelRoute},
+    facts::{Facts, GatewayInput, KeyInput, ModelRoute},
+    probe::{CheckKind, CheckResult, EndpointFailure},
 };
 use serde_json::{Value, json};
 use std::{
@@ -25,6 +27,7 @@ async fn collects_exports_and_proxies_two_local_instances() {
     let counter = Arc::new(AtomicU64::new(0));
     let upstream = Router::new()
         .route("/{instance}/metrics", get(fixture_metrics))
+        .route("/{instance}/v1/models", get(fixture_models))
         .route("/{instance}/v1/chat/completions", post(fixture_chat))
         .with_state(counter.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -155,6 +158,9 @@ async fn collects_exports_and_proxies_two_local_instances() {
     let usage = app.facts.usage().unwrap();
     assert_eq!(usage[0].model, "local-beta");
     assert_eq!(usage[0].total_tokens, Some(7));
+    assert!(usage[0].first_content_ms.is_some());
+    assert!(usage[0].duration_ms >= usage[0].first_content_ms);
+    assert!(usage[1].first_content_ms.is_none());
     assert_eq!(usage[1].total_tokens, Some(5));
 
     let first = client
@@ -223,6 +229,111 @@ async fn collects_exports_and_proxies_two_local_instances() {
     fixture.abort();
 }
 
+#[tokio::test]
+async fn checks_unsaved_connections_and_persists_comparable_benchmarks() {
+    let router = Router::new()
+        .route("/{instance}/metrics", get(fixture_metrics))
+        .route("/{instance}/v1/models", get(fixture_models))
+        .route("/{instance}/v1/chat/completions", post(fixture_chat))
+        .with_state(Arc::new(AtomicU64::new(0)));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/alpha/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+    let temp = tempfile::tempdir().unwrap();
+    let app = App::open(temp.path()).await.unwrap();
+    let target = |token| TargetInput {
+        name: "test".into(),
+        url: url.clone(),
+        metrics_url: None,
+        engine: Engine::Auto,
+        interval_ms: 500,
+        token,
+        enabled: false,
+    };
+    let credentials = || Some("upstream-secret".into());
+    let failure = app
+        .check_target(None, target(None), CheckKind::Metrics)
+        .await;
+    assert!(matches!(
+        failure.unwrap(),
+        CheckResult::Failed {
+            failure: EndpointFailure::Http { status: 401 }
+        }
+    ));
+    let probe = app
+        .check_target(None, target(credentials()), CheckKind::Metrics)
+        .await
+        .unwrap();
+    assert!(matches!(
+        probe,
+        CheckResult::Metrics {
+            engine: Engine::Vllm,
+            supported: [false, true, false, false, true, false],
+            ..
+        }
+    ));
+    assert!(app.facts.targets().unwrap().is_empty());
+    let target_id = app.save_target(None, target(credentials())).unwrap().id;
+    let probe = app
+        .check_target(Some(&target_id), target(None), CheckKind::Models)
+        .await
+        .unwrap();
+    assert!(matches!(probe, CheckResult::Models { models, .. } if models == ["actual-alpha"]));
+    let input = |settings: &str| BenchmarkInput {
+        model: "actual-alpha".into(),
+        settings: settings.into(),
+        cache_condition: CacheCondition::AsIs,
+    };
+
+    let baseline = app
+        .run_benchmark("baseline".into(), &target_id, input("MTP 0"), |_, _| {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(baseline.cases.iter().all(|case| {
+        case.warmup.failure.is_none()
+            && case.samples.len() == 3
+            && case
+                .samples
+                .iter()
+                .all(|sample| sample.failure.is_none() && sample.first_content_ms.is_some())
+    }));
+    app.facts.save_baseline(&target_id, &baseline.id).unwrap();
+    let cancelled = app
+        .run_benchmark("stop".into(), &target_id, input("cancelled"), |done, _| {
+            if done == 1 {
+                app.cancel_benchmark("stop").unwrap();
+            }
+        })
+        .await
+        .unwrap();
+    assert!(cancelled.is_none());
+    assert_eq!(
+        app.facts.benchmarks(&target_id).unwrap().latest.unwrap().id,
+        baseline.id
+    );
+
+    let candidate = app
+        .run_benchmark("candidate".into(), &target_id, input("MTP 2"), |_, _| {})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(app.facts.save_baseline(&target_id, &baseline.id).is_err());
+    drop(app);
+    let facts = Facts::open(&temp.path().join("facts.sqlite")).unwrap();
+    let history = facts.benchmarks(&target_id).unwrap();
+    assert_eq!(history.latest.unwrap().id, candidate.id);
+    assert_eq!(history.baseline.unwrap().id, baseline.id);
+    server.abort();
+}
+
+async fn fixture_models(Path(instance): Path<String>, headers: HeaderMap) -> impl IntoResponse {
+    if !authorized_upstream(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    Json(json!({"data": [{"id": format!("actual-{instance}")}]})).into_response()
+}
+
 async fn fixture_metrics(
     State(counter): State<Arc<AtomicU64>>,
     headers: HeaderMap,
@@ -249,10 +360,12 @@ async fn fixture_chat(
         return StatusCode::BAD_REQUEST.into_response();
     }
     if body["stream"] == true {
-        if body["stream_options"]["include_usage"] != true {
+        if body.get("max_tokens").is_none() && body["stream_options"]["include_usage"] != true {
             return StatusCode::BAD_REQUEST.into_response();
         }
         let chunks = async_stream::stream! {
+            yield Ok::<_, std::convert::Infallible>("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\r\n\r\n");
+            yield Ok("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\n");
             yield Ok::<_, std::convert::Infallible>("data: {\"choices\":[],\"usa");
             yield Ok("ge\":{\"prompt_tokens\":3,\"completion_tokens\":4,\"total_tokens\":7}}\r\n\r\ndata: [DONE]\r\n\r\n");
         };
