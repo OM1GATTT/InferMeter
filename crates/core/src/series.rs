@@ -1,5 +1,5 @@
 use crate::{
-    config::now_ms,
+    config::{Engine, now_ms},
     metrics::{METRICS, Sample},
     migrations::migrate_series,
 };
@@ -8,10 +8,12 @@ use duckdb::{Connection, OptionalExt, params};
 use serde::Serialize;
 use std::{
     array,
-    io::Read,
+    io::{Read, Write},
     path::Path,
     sync::{Mutex, MutexGuard},
 };
+
+mod export;
 
 const RAW_AGE: i64 = 2 * 86_400_000;
 const TEN_SECOND_AGE: i64 = 7 * 86_400_000;
@@ -41,6 +43,14 @@ pub trait SeriesStore: Send + Sync {
     fn append(&self, batch: &[Capture]) -> Result<()>;
     fn history(&self, target: &str, start: i64, end: i64, max_points: usize) -> Result<History>;
     fn raw(&self, target: &str, start: i64, end: i64) -> Result<RawCapture>;
+    fn write_metrics(
+        &self,
+        target: &str,
+        engine: Engine,
+        start: i64,
+        end: i64,
+        destination: &mut dyn Write,
+    ) -> Result<()>;
     fn maintain(&self, now: i64) -> Result<()>;
 }
 
@@ -162,6 +172,19 @@ impl SeriesStore for DuckSeries {
             .read_to_end(&mut body)?;
         ensure!(body.len() <= MAX_SCRAPE_BYTES, "原始指标超过导出限制");
         Ok(RawCapture { time, body })
+    }
+
+    fn write_metrics(
+        &self,
+        target: &str,
+        engine: Engine,
+        start: i64,
+        end: i64,
+        destination: &mut dyn Write,
+    ) -> Result<()> {
+        validate_range(start, end)?;
+        let connection = lock(&self.reader)?;
+        export::write(&connection, target, engine, start, end, destination)
     }
 
     fn maintain(&self, now: i64) -> Result<()> {

@@ -5,6 +5,7 @@ import inverseLogo from "../assets/brand/icon-inverse.svg"
 import { api, authenticateServer, clearServerToken, collectionInterval, connectedApp, engines, nativeApp, serverApp, type Card, type Dashboard, type Target, type Theme } from "./api"
 import { cardStatus, DashboardPanel } from "./Dashboard"
 import { demoCard, demoId } from "./demo"
+import { DesktopUpdates } from "./DesktopUpdates"
 import { ConfirmDialog, TargetDialog } from "./Dialogs"
 import { GatewayPanel } from "./Gateway"
 import { LanguageContext, useLocale, type Language } from "./locale"
@@ -169,6 +170,7 @@ function Workspace({ changeLanguage }: { changeLanguage: (language: Language) =>
             changeLanguage={(value) => { setToast(""); changeLanguage(value) }}
             interval={defaultInterval} changeInterval={(value) => { localStorage.setItem("infermeter-collection-interval", String(value)); setDefaultInterval(value) }} cards={cards} loaded={loaded}
             add={add} edit={(target) => setModal({ type: "edit", target })} notify={setToast} />}
+          {native && <DesktopUpdates visible={page === "settings" && settings === "general"} />}
         </div>
       </main>
       {toast && <div className="toast" role="status"><CheckCircle2 size={17} />{toast}</div>}

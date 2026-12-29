@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updater;
+
 use infermeter_core::{
     app::{App, Dashboard, GatewayOverview},
     benchmark::{BenchmarkHistory, BenchmarkInput, BenchmarkRun},
@@ -124,6 +126,17 @@ async fn gateway(app: Desktop<'_>) -> Reply<GatewayOverview> {
 }
 
 #[tauri::command]
+async fn export_metrics(
+    app: Desktop<'_>,
+    id: String,
+    start: i64,
+    end: i64,
+    path: PathBuf,
+) -> Reply<()> {
+    blocking(app, move |app| app.export_metrics(&id, start, end, &path)).await
+}
+
+#[tauri::command]
 async fn configure_gateway(app: Desktop<'_>, input: GatewayInput) -> Reply<()> {
     app.set_gateway(input).await.map_err(message)
 }
@@ -156,6 +169,7 @@ async fn usage(app: Desktop<'_>) -> Reply<Vec<UsageRow>> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|handle| {
             let path = handle.path().app_local_data_dir()?;
             let logs = tracing_appender::rolling::Builder::new()
@@ -199,6 +213,9 @@ fn main() {
             delete_target,
             history,
             export_raw,
+            export_metrics,
+            updater::check_update,
+            updater::install_update,
             gateway,
             configure_gateway,
             save_route,

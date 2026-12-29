@@ -238,6 +238,33 @@ impl App {
         self.series.raw(id, start, end)
     }
 
+    pub fn write_metrics(
+        &self,
+        id: &str,
+        start: i64,
+        end: i64,
+        destination: &mut dyn Write,
+    ) -> Result<()> {
+        let target = self.facts.target(id)?;
+        self.series
+            .write_metrics(id, target.view.engine, start, end, destination)
+    }
+
+    pub fn export_metrics(&self, id: &str, start: i64, end: i64, path: &Path) -> Result<()> {
+        ensure!(path.is_absolute(), "请选择绝对导出路径");
+        ensure!(
+            path.extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("json")),
+            "导出文件须为 .json"
+        );
+        let parent = path.parent().context("无法确定导出目录")?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent).context("无法创建导出文件")?;
+        self.write_metrics(id, start, end, &mut temporary)?;
+        temporary.persist(path).context("无法保存导出文件")?;
+        Ok(())
+    }
+
     pub async fn gateway(&self) -> Result<GatewayOverview> {
         let state = self.gateway.lock().await;
         let listen_address = state

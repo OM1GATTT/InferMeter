@@ -18,7 +18,7 @@ use infermeter_core::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{convert::Infallible, path, sync::Arc};
+use std::{convert::Infallible, io::Seek, path, sync::Arc};
 use subtle::ConstantTimeEq;
 use tower_http::services::ServeDir;
 
@@ -55,6 +55,7 @@ pub fn management(app: Arc<App>, web: &path::Path, token: &str) -> Result<Router
         .route("/usage", get(usage))
         .route("/commands/{name}", post(command))
         .route("/metrics/raw", post(export_raw))
+        .route("/metrics/json", post(export_metrics))
         .route("/benchmarks/run", post(run_benchmark))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
@@ -349,6 +350,33 @@ async fn export_raw(
             ),
         ],
         raw.body,
+    )
+        .into_response())
+}
+
+async fn export_metrics(
+    State(state): State<Management>,
+    Json(args): Json<Range>,
+) -> Result<Response, ApiError> {
+    let (file, size) = blocking(state.app, move |app| {
+        let mut file = tempfile::tempfile()?;
+        app.write_metrics(&args.id, args.start, args.end, &mut file)?;
+        let size = file.stream_position()?;
+        file.rewind()?;
+        Ok((file, size))
+    })
+    .await?;
+    let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"infermeter-metrics.json\"".to_owned(),
+            ),
+            (header::CONTENT_LENGTH, size.to_string()),
+        ],
+        Body::from_stream(stream),
     )
         .into_response())
 }

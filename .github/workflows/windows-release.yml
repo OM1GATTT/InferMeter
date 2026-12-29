@@ -1,0 +1,90 @@
+name: Signed Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag matching the application version (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    environment: windows-release
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      INFERMETER_UPDATER_PUBLIC_KEY: ${{ vars.INFERMETER_UPDATER_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22.18.0'
+          cache: npm
+      - name: Check the release version and signing inputs
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $desktop = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$').Matches[0].Groups[1].Value
+          if ($env:RELEASE_TAG -ne "v$version" -or $desktop -ne $version -or $cargo -ne $version) { throw 'Release tag and application versions must match' }
+          foreach ($name in @('WINDOWS_SIGNING_PFX','WINDOWS_SIGNING_PASSWORD','TAURI_SIGNING_PRIVATE_KEY','INFERMETER_UPDATER_PUBLIC_KEY')) {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Configure $name in the windows-release environment" }
+          }
+      - name: Import the Authenticode signing identity
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'infermeter-signing.pfx'
+          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX))
+          try {
+            $certificate = @(Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_PASSWORD -AsPlainText -Force) | Where-Object HasPrivateKey)
+            if ($certificate.Count -ne 1) { throw 'Expected one certificate with a signing key' }
+            "WINDOWS_CERTIFICATE_THUMBPRINT=$($certificate[0].Thumbprint)" >> $env:GITHUB_ENV
+          } finally { Remove-Item -LiteralPath $file -Force }
+      - name: Build signed installer and updater assets
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+          npm ci
+          $notice = Join-Path $env:RUNNER_TEMP 'THIRD-PARTY-NOTICES.txt'
+          node scripts/release-notices.mjs $notice x86_64-pc-windows-msvc
+          $env:INFERMETER_NOTICES_PATH = $notice
+          npm run desktop:build
+      - name: Verify signatures and prepare draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $installer = Get-Item -LiteralPath "target/release/bundle/nsis/InferMeter_${version}_x64-setup.exe"
+          foreach ($path in @('target/release/infermeter.exe', $installer.FullName)) {
+            $sign = Get-AuthenticodeSignature -LiteralPath $path
+            if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT -or -not $sign.TimeStamperCertificate) {
+              throw "Authenticode signature validation failed for $path"
+            }
+          }
+          $signature = Get-Item -LiteralPath ($installer.FullName + '.sig')
+          $manifest = Join-Path $env:RUNNER_TEMP 'latest.json'
+          $hashFile = Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'
+          $notice = Join-Path $env:RUNNER_TEMP 'THIRD-PARTY-NOTICES.txt'
+          $download = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$($installer.Name)"
+          @{version=$version; platforms=@{'windows-x86_64'=@{url=$download; signature=(Get-Content -LiteralPath $signature.FullName -Raw).Trim()}}} | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM -LiteralPath $manifest
+          "$((Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($installer.Name)" | Set-Content -Encoding ascii -LiteralPath $hashFile
+          gh release create $env:RELEASE_TAG $installer.FullName $signature.FullName $manifest $hashFile $notice LICENSE --draft --target $env:GITHUB_SHA --title "InferMeter $env:RELEASE_TAG" --generate-notes
+          exit $LASTEXITCODE
