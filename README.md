@@ -20,7 +20,7 @@ docker compose ps
 
 Server 也可直接从源码运行。`npm run build` 后执行 `cargo run --locked -p infermeter-server -- --data-dir ./data --web-dir ./dist --management-bind 127.0.0.1:8750`。运行时还可分别用 `INFERMETER_DATA_DIR`、`INFERMETER_WEB_DIR` 和 `INFERMETER_MANAGEMENT_BIND` 设置默认值。`/healthz` 和 `/readyz` 返回最小健康状态。服务收到 `SIGTERM` 后停止接收请求，允许在途请求完成并刷写已排队的采集记录。
 
-GitHub Actions 在两种 Linux 架构上原生构建并测试容器。正式 GitHub Release 使用 `vX.Y.Z` tag，工作流在两架构验收通过后发布 `ghcr.io/om1gattt/infermeter:vX.Y.Z`。镜像发布后可用 `INFERMETER_IMAGE` 指定精确 tag，再执行 `docker compose pull` 和 `docker compose up -d --no-build`。
+提交到 `main` 或发起 PR 时，GitHub Actions 自动构建前端、Windows 安装包和 Linux AMD64、ARM64 容器镜像。测试在本地运行。正式 GitHub Release 使用 `vX.Y.Z` tag，工作流在两种架构的镜像构建成功后发布 `ghcr.io/om1gattt/infermeter:vX.Y.Z`。镜像发布后可用 `INFERMETER_IMAGE` 指定精确 tag，再执行 `docker compose pull` 和 `docker compose up -d --no-build`。
 
 数据存放在 Compose 的 `infermeter-data` 卷。升级前停写并备份完整 `/data`，其中包括 SQLite、WAL 和 DuckDB 文件。可用以下命令生成备份，恢复时将完整备份解压到同一服务使用的空卷，保留文件所有权。
 

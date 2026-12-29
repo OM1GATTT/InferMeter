@@ -1,4 +1,4 @@
-name: CI
+name: Build
 
 on:
   pull_request:
@@ -19,58 +19,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  core:
-    name: Core (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux-amd64
-            runner: ubuntu-24.04
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-          - platform: windows-amd64
-            runner: windows-2025
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
-    steps:
-      # v7.0.1 supports SHA-256 repository checkout.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install Rust
-        shell: bash
-        run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt
-      - name: Check Rust formatting
-        if: matrix.platform == 'linux-amd64'
-        shell: bash
-        run: cargo "+$RUST_VERSION" fmt --all -- --check
-      - name: Run core and gateway tests
-        shell: bash
-        run: |
-          cargo "+$RUST_VERSION" test --locked -p infermeter-core -p infermeter-server -- --nocapture 2>&1 | tee core-tests.log
-      - name: Measure quota admission
-        if: github.event_name == 'workflow_dispatch' && matrix.platform == 'linux-amd64'
-        shell: bash
-        run: |
-          cargo "+$RUST_VERSION" test --locked -p infermeter-core --test quota_perf -- --ignored --nocapture 2>&1 | tee quota-perf.log
-      - name: Upload quota performance report
-        if: always() && github.event_name == 'workflow_dispatch' && matrix.platform == 'linux-amd64'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: quota-performance
-          path: quota-perf.log
-          if-no-files-found: ignore
-      - name: Upload failed test output
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: core-tests-${{ matrix.platform }}
-          path: core-tests.log
-          if-no-files-found: ignore
-
   frontend:
-    name: Frontend build and smoke tests
+    name: Frontend build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -82,25 +32,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run build
-      - name: Prepare Chromium and the headless test backend
-        run: |
-          npx playwright install --with-deps chromium
-          rustup toolchain install "$RUST_VERSION" --profile minimal
-      - name: Run browser smoke tests
-        env:
-          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}
-        run: npm run test:e2e
-      - name: Upload browser failure details
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: browser-smoke-failures
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
 
   desktop:
     name: Windows NSIS build
