@@ -25,6 +25,7 @@ Desktop.ini
 .DS_Store
 
 /docs/
+/data/
 
 /model-kits/models/
 /model-kits/runtime/

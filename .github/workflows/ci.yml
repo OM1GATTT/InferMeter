@@ -48,7 +48,7 @@ jobs:
       - name: Run core and gateway tests
         shell: bash
         run: |
-          cargo "+$RUST_VERSION" test --locked -p infermeter-core -- --nocapture 2>&1 | tee core-tests.log
+          cargo "+$RUST_VERSION" test --locked -p infermeter-core -p infermeter-server -- --nocapture 2>&1 | tee core-tests.log
       - name: Measure quota admission
         if: github.event_name == 'workflow_dispatch' && matrix.platform == 'linux-amd64'
         shell: bash

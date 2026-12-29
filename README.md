@@ -1,6 +1,34 @@
 # InferMeter
 
-InferMeter 是 Windows 11 桌面应用。添加一个推理实例 URL 即可查看延迟、吞吐、KV 缓存占用和请求负载。模型网关可选启用，用同一个 OpenAI 兼容入口连接多个上游。
+InferMeter 提供 Windows 11 桌面应用和 Linux 无界面服务。添加一个推理实例 URL 即可查看延迟、吞吐、KV 缓存占用和请求负载。模型网关可选启用，用同一个 OpenAI 兼容入口连接多个上游。
+
+## Linux 服务
+
+在 Linux x64 或 ARM64 主机上，使用 Docker Compose 从源码启动。先在 shell 中生成并保存独立管理凭据，再将它输入浏览器登录页。
+
+```bash
+export INFERMETER_ADMIN_TOKEN="$(openssl rand -hex 32)"
+docker compose up -d --build
+docker compose ps
+```
+
+管理看板在宿主机 `http://127.0.0.1:8750/`，可通过 SSH 端口转发访问。对网络开放时，在现有 HTTPS 反向代理上为看板和网关使用各自的入口，浏览器端的看板和 `/api` 保持同源。管理凭据也可以通过 `INFERMETER_ADMIN_TOKEN_FILE` 传入单独的容器，确保容器用户 `10001` 能读该文件。管理 API 和客户端 `sk-im-` 密钥各自独立。
+
+从看板添加容器能访问的上游服务 URL。推理引擎在同一个 Compose 网络时，使用服务名和端口。容器里的 `localhost` 指向容器自身。若要通过 Compose 映射的端口访问网关，在看板创建路由和客户端密钥，然后将网关监听地址设为 `0.0.0.0`、端口设为 `8765` 并启用。若在 HTTPS 反代后提供网关，客户端 Base URL 填反代对外提供的 `/v1` 地址。
+
+Server 也可直接从源码运行。`npm run build` 后执行 `cargo run --locked -p infermeter-server -- --data-dir ./data --web-dir ./dist --management-bind 127.0.0.1:8750`。运行时还可分别用 `INFERMETER_DATA_DIR`、`INFERMETER_WEB_DIR` 和 `INFERMETER_MANAGEMENT_BIND` 设置默认值。`/healthz` 和 `/readyz` 返回最小健康状态。服务收到 `SIGTERM` 后停止接收请求，允许在途请求完成并刷写已排队的采集记录。
+
+GitHub Actions 在两种 Linux 架构上原生构建并测试容器。正式 GitHub Release 使用 `vX.Y.Z` tag，工作流在两架构验收通过后发布 `ghcr.io/om1gattt/infermeter:vX.Y.Z`。镜像发布后可用 `INFERMETER_IMAGE` 指定精确 tag，再执行 `docker compose pull` 和 `docker compose up -d --no-build`。
+
+数据存放在 Compose 的 `infermeter-data` 卷。升级前停写并备份完整 `/data`，其中包括 SQLite、WAL 和 DuckDB 文件。可用以下命令生成备份，恢复时将完整备份解压到同一服务使用的空卷，保留文件所有权。
+
+```bash
+docker compose stop infermeter
+docker compose run --rm --no-deps -T --entrypoint tar infermeter -C /data -czf - . > infermeter-data.tar.gz
+docker compose up -d
+```
+
+Server 日志为 JSON，使用 `docker compose logs infermeter` 查看，可用 `RUST_LOG` 调整级别。网关响应的 `X-Request-Id` 可关联结算日志，设置 `RUST_LOG=infermeter_core=debug,infermeter_server=info` 后可同时查看准入事件。Windows 桌面端将每日轮转的 JSONL 日志写入其本地数据目录下的 `logs`。
 
 ## 开发与构建
 
@@ -62,7 +90,7 @@ RTX 50 系列可用 Bonsai 2.5 模型套件下载权重、启动本机 NInfer �
 
 支持 `GET /v1/models` 和 `POST /v1/{chat/completions,completions,embeddings,responses}`，具体能力由上游提供。流式响应直接转发，网关从普通响应和 SSE 中提取用量。对于 Chat Completions，网关在请求未指定 `stream_options` 时开启 `include_usage`。兼容上游可接受显式传入的 `{"stream_options":{"include_usage":false}}`。
 
-网关默认关闭，监听范围为本机 IPv4 回环。只读管理接口为 `GET /api/status`、`GET /api/instances` 和 `GET /api/usage`，可配置独立的管理 Bearer token。配置写操作在桌面端完成。
+网关默认关闭，监听地址默认为 `127.0.0.1`。可在设置里调整 IPv4/IPv6 监听地址、端口和客户端 Base URL。Server 的 `GET /api/status`、`GET /api/instances` 和 `GET /api/usage` 位于独立的管理端口，使用管理 Bearer token。Windows 桌面管理使用应用内部接口，升级后模型端口仅提供 `/v1/*`。
 
 请求配额在转发前按 UTC 日事务校验，计入已转发的请求。Token 配额按上游回报的实际用量计算，同一受 Token 配额限制的密钥同一时间仅允许一条请求。单条请求可能超过其剩余 Token 配额。成功响应缺少用量时，受 Token 限制的密钥当日暂停接受后续请求。用量记录显示上游提供的 Token 数和请求结果。「用量与请求诊断」可在最近 100 条记录中按模型和异常状态筛选，按总耗时排序。网关从开始处理请求计时，实际收到流式文本时才记录首段文本耗时。历史记录中未采集的耗时显示为空。
 

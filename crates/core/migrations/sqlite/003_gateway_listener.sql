@@ -1,0 +1,2 @@
+ALTER TABLE gateway ADD COLUMN bind_host TEXT NOT NULL DEFAULT '127.0.0.1';
+ALTER TABLE gateway ADD COLUMN public_base_url TEXT;

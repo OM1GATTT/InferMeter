@@ -87,6 +87,8 @@ async fn collects_exports_and_proxies_two_local_instances() {
     app.set_gateway(GatewayInput {
         enabled: true,
         port,
+        bind_host: None,
+        public_base_url: None,
         admin_token: Some("admin-secret".into()),
     })
     .await
@@ -116,7 +118,7 @@ async fn collects_exports_and_proxies_two_local_instances() {
         .await
         .unwrap()
         .status();
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let status = client
         .get(&admin)
         .bearer_auth("admin-secret")
@@ -124,7 +126,7 @@ async fn collects_exports_and_proxies_two_local_instances() {
         .await
         .unwrap()
         .status();
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     let response = client
         .post(&chat)
@@ -195,6 +197,8 @@ async fn collects_exports_and_proxies_two_local_instances() {
     app.set_gateway(GatewayInput {
         enabled: false,
         port,
+        bind_host: None,
+        public_base_url: None,
         admin_token: None,
     })
     .await

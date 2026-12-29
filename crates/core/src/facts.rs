@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    net::IpAddr,
     path::Path,
     sync::{Mutex, MutexGuard},
 };
@@ -18,6 +19,8 @@ pub struct Facts(Mutex<Connection>);
 pub struct GatewayConfig {
     pub enabled: bool,
     pub port: u16,
+    pub bind_host: IpAddr,
+    pub public_base_url: Option<String>,
     pub has_admin_token: bool,
 }
 
@@ -26,6 +29,8 @@ pub struct GatewayConfig {
 pub struct GatewayInput {
     pub enabled: bool,
     pub port: u16,
+    pub bind_host: Option<IpAddr>,
+    pub public_base_url: Option<String>,
     pub admin_token: Option<String>,
 }
 
@@ -223,13 +228,17 @@ impl Facts {
     pub fn gateway(&self) -> Result<GatewayConfig> {
         self.connection()?
             .query_row(
-                "SELECT enabled, port, admin_hash IS NOT NULL FROM gateway WHERE id=1",
+                "SELECT enabled, port, bind_host, public_base_url, admin_hash IS NOT NULL FROM gateway WHERE id=1",
                 [],
                 |row| {
                     Ok(GatewayConfig {
                         enabled: row.get(0)?,
                         port: row.get(1)?,
-                        has_admin_token: row.get(2)?,
+                        bind_host: row.get::<_, String>(2)?.parse().map_err(|error| {
+                            rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
+                        })?,
+                        public_base_url: row.get(3)?,
+                        has_admin_token: row.get(4)?,
                     })
                 },
             )
@@ -238,19 +247,43 @@ impl Facts {
 
     pub fn set_gateway(&self, input: GatewayInput) -> Result<GatewayConfig> {
         ensure!(input.port != 0, "端口须在 1–65535 之间");
-        let connection = self.connection()?;
-        if let Some(token) = input.admin_token {
-            let hash = normalize_token(token)?.as_deref().map(secret_hash);
-            connection.execute(
-                "UPDATE gateway SET enabled=?1, port=?2, admin_hash=?3 WHERE id=1",
-                params![input.enabled, input.port, hash],
-            )?;
-        } else {
-            connection.execute(
-                "UPDATE gateway SET enabled=?1, port=?2 WHERE id=1",
-                params![input.enabled, input.port],
-            )?;
+        let host = input.bind_host.map(|host| host.to_string());
+        let public_url = input.public_base_url.map(|value| value.trim().to_owned());
+        if let Some(value) = public_url.as_deref().filter(|value| !value.is_empty()) {
+            let parsed = url::Url::parse(value).context("Invalid public gateway URL")?;
+            ensure!(
+                matches!(parsed.scheme(), "http" | "https")
+                    && parsed.host().is_some()
+                    && parsed.username().is_empty()
+                    && parsed.password().is_none()
+                    && parsed.query().is_none()
+                    && parsed.fragment().is_none()
+                    && parsed.path().trim_end_matches('/').ends_with("/v1"),
+                "Public gateway URL must be an HTTP(S) /v1 endpoint without credentials, query or fragment"
+            );
         }
+        let update_hash = input.admin_token.is_some();
+        let hash = input
+            .admin_token
+            .map(normalize_token)
+            .transpose()?
+            .flatten()
+            .as_deref()
+            .map(secret_hash);
+        let connection = self.connection()?;
+        connection.execute(
+            "UPDATE gateway SET enabled=?1, port=?2, bind_host=COALESCE(?3,bind_host),
+             public_base_url=CASE WHEN ?4 IS NULL THEN public_base_url ELSE NULLIF(?4,'') END,
+             admin_hash=CASE WHEN ?5 THEN ?6 ELSE admin_hash END WHERE id=1",
+            params![
+                input.enabled,
+                input.port,
+                host,
+                public_url,
+                update_hash,
+                hash
+            ],
+        )?;
         drop(connection);
         self.gateway()
     }

@@ -1,0 +1,16 @@
+services:
+  infermeter:
+    image: ${INFERMETER_IMAGE:-infermeter:local}
+    build: .
+    environment:
+      INFERMETER_ADMIN_TOKEN: ${INFERMETER_ADMIN_TOKEN:?Set an independent management token}
+    ports:
+      - "127.0.0.1:8750:8750"
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - infermeter-data:/data
+    restart: unless-stopped
+    stop_grace_period: 15s
+
+volumes:
+  infermeter-data:

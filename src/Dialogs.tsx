@@ -1,8 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
-import { isTauri } from "@tauri-apps/api/core"
 import { save } from "@tauri-apps/plugin-dialog"
 import { ArrowDownToLine, ChevronDown, Radio, Network, X } from "lucide-react"
-import { api, collectionInterval, dateTime, endpointFailureLabel, engines, errorMessage, metricNames, type CheckKind, type CheckResult, type Engine, type Target, type TargetInput } from "./api"
+import { api, collectionInterval, connectedApp, dateTime, endpointFailureLabel, engines, errorMessage, metricNames, serverApp, type CheckKind, type CheckResult, type Engine, type Target, type TargetInput } from "./api"
 import { useLocale } from "./locale"
 
 export function Dialog({ title, children, close, className }: {
@@ -120,7 +119,7 @@ export function TargetDialog({ target, defaultInterval, close, persist }: {
         </details>
         <label className="checkbox"><input name="enabled" type="checkbox" defaultChecked={target?.enabled ?? true} /> {t("启用采集", "Enable collection")}</label>
         </fieldset>
-        {isTauri() && <div className="connection-checks">
+        {connectedApp && <div className="connection-checks">
           <div className="connection-actions">
             <button className="button secondary" type="button" disabled={locked} onClick={() => void check("metrics")}>
               <Radio size={15} />{checking === "metrics" ? t("正在检查指标…", "Checking metrics…") : t("测试指标连接", "Test metrics")}
@@ -215,6 +214,7 @@ export function ExportDialog({ target, start, end, close, done }: {
     const value = new FormData(event.currentTarget).get("time")
     const time = Math.min(end, new Date(String(value)).getTime() + 999)
     void run(async () => {
+      if (serverApp) { done(await api.downloadRaw(target.id, start, time)); return }
       const path = await save({
         title: t("导出 Prometheus 原始指标", "Export raw Prometheus metrics"),
         defaultPath: `infermeter-${new Date(time).toISOString().replace(/[:.]/g, "-")}.prom`,
@@ -234,7 +234,7 @@ export function ExportDialog({ target, start, end, close, done }: {
         {error && <div className="error-message" role="alert">{error}</div>}
         <footer className="dialog-footer">
           <button className="button secondary" type="button" disabled={busy} onClick={close}>{t("取消", "Cancel")}</button>
-          <button className="button primary" disabled={busy}><ArrowDownToLine size={16} />{busy ? t("正在导出…", "Exporting…") : t("选择保存位置", "Choose save location")}</button>
+          <button className="button primary" disabled={busy}><ArrowDownToLine size={16} />{busy ? t("正在导出…", "Exporting…") : serverApp ? t("下载指标", "Download metrics") : t("选择保存位置", "Choose save location")}</button>
         </footer>
       </form>
     </Dialog>

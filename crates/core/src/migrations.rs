@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 
 pub(crate) const DAY_MS: i64 = 86_400_000;
-const FACTS_VERSION: i64 = 2;
+const FACTS_VERSION: i64 = 3;
 const SERIES_VERSION: i64 = 1;
 const INITIAL_FACTS: &str = include_str!("../migrations/sqlite/001_initial.sql");
 const INITIAL_BENCHMARKS: &str = include_str!("../migrations/sqlite/001_benchmarks.sql");
@@ -33,10 +33,16 @@ pub(crate) fn migrate_facts(connection: &mut Connection, now: i64) -> Result<()>
                 )
                 .context("SQLite quota backfill failed")?;
             }
+            3 => tx
+                .execute_batch(include_str!(
+                    "../migrations/sqlite/003_gateway_listener.sql"
+                ))
+                .context("SQLite migration 003 failed")?,
             _ => unreachable!(),
         }
         tx.pragma_update(None, "user_version", next)?;
         tx.commit()?;
+        tracing::info!(database = "sqlite", version = next, "database migrated");
     }
 }
 
@@ -199,6 +205,11 @@ pub(crate) fn migrate_series(connection: &mut duckdb::Connection) -> Result<()> 
         [SERIES_VERSION],
     )?;
     tx.commit()?;
+    tracing::info!(
+        database = "duckdb",
+        version = SERIES_VERSION,
+        "database migrated"
+    );
     Ok(())
 }
 

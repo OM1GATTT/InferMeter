@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react"
 import { getVersion } from "@tauri-apps/api/app"
 import { Activity, ChevronDown, Monitor, Moon, Pencil, Plus, RadioTower, Settings2, Sun } from "lucide-react"
 import { version as previewVersion } from "../package.json"
-import { api, collectionInterval, type Card, type Gateway, type Target, type Theme } from "./api"
+import { api, collectionInterval, connectedApp, gatewayAddress, type Card, type Gateway, type Target, type Theme } from "./api"
 import { cardStatus } from "./Dashboard"
 import { useAction } from "./Dialogs"
 import { type Language, type Translate, useLocale } from "./locale"
@@ -34,7 +34,7 @@ export function SettingsPanel(props: SettingsProps) {
       </nav>
       {props.page === "general" && <GeneralSettings {...props} />}
       {props.page === "collection" && <CollectionSettings {...props} />}
-      {props.page === "service" && (props.native ? <ServiceSettings notify={props.notify} />
+      {props.page === "service" && (connectedApp ? <ServiceSettings notify={props.notify} />
         : <p className="notice">{t("请在 InferMeter 桌面应用中配置网关服务。", "Open the InferMeter desktop app to configure the gateway service.")}</p>)}
     </div>
   )
@@ -127,41 +127,44 @@ function ServiceForm({ gateway, saved, notify }: { gateway: Gateway; saved: (gat
   const { busy, error, run } = useAction()
   const [enabled, setEnabled] = useState(gateway.config.enabled)
   const [port, setPort] = useState(String(gateway.config.port))
-  const [token, setToken] = useState("")
-  const [removeToken, setRemoveToken] = useState(false)
-  const changed = enabled !== gateway.config.enabled || Number(port) !== gateway.config.port || token.trim() || removeToken
+  const [host, setHost] = useState(gateway.config.bindHost)
+  const [publicUrl, setPublicUrl] = useState(gateway.config.publicBaseUrl ?? "")
+  const changed = enabled !== gateway.config.enabled || Number(port) !== gateway.config.port ||
+    host.trim() !== gateway.config.bindHost || publicUrl.trim() !== (gateway.config.publicBaseUrl ?? "")
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run(async () => {
-      await api.configureGateway({ enabled, port: Number(port), adminToken: removeToken ? "" : token.trim() || undefined })
+      await api.configureGateway({ enabled, port: Number(port), bindHost: host.trim(), publicBaseUrl: publicUrl.trim() })
       const current = await api.gateway()
       saved(current)
       setEnabled(current.config.enabled)
       setPort(String(current.config.port))
-      setToken("")
-      setRemoveToken(false)
+      setHost(current.config.bindHost)
+      setPublicUrl(current.config.publicBaseUrl ?? "")
       notify(t("已保存网关服务配置", "Gateway service configuration saved"))
     })
   }
 
   return (
     <section className="surface settings-section" aria-labelledby="gateway-service">
-      <div className="surface-heading settings-service-heading"><h2 id="gateway-service">{t("本机监听", "Local listener")}</h2>
+      <div className="surface-heading settings-service-heading"><h2 id="gateway-service">{t("网关监听", "Gateway listener")}</h2>
         <span className={`status ${gateway.listening ? "mint" : "neutral"}`}><i />{gateway.listening ? t("运行中", "Running") : t("已关闭", "Stopped")}</span>
       </div>
-      <p className="muted settings-endpoint"><code>http://127.0.0.1:{gateway.config.port}/v1</code></p>
+      <p className="muted settings-endpoint"><code>{gatewayAddress(gateway)}</code></p>
       <form className="dialog-form settings-form" onSubmit={submit}>
         <label className="checkbox"><input type="checkbox" checked={enabled} disabled={busy} onChange={(event) => setEnabled(event.target.checked)} />{t("启用网关服务", "Enable gateway service")}</label>
+        <label>{t("监听地址", "Listen address")}
+          <input value={host} required disabled={busy} onChange={(event) => setHost(event.target.value)} />
+          <small>{t("填写 IPv4 或 IPv6 地址，例如 127.0.0.1、::1 或 0.0.0.0。", "Enter an IPv4 or IPv6 address, such as 127.0.0.1, ::1, or 0.0.0.0.")}</small>
+        </label>
         <label className="settings-number">{t("监听端口", "Listen port")}
           <input type="number" min={1} max={65535} required value={port} disabled={busy} onChange={(event) => setPort(event.target.value)} />
-          <small>{t("服务仅监听本机地址 127.0.0.1。", "The service listens on 127.0.0.1 only.")}</small>
         </label>
-        <label>{t("管理 API Bearer token", "Admin API bearer token")}
-          <input type="password" disabled={busy || removeToken} placeholder={gateway.config.hasAdminToken ? t("留空保留现有凭据", "Leave blank to keep the current token") : t("可选", "Optional")} autoComplete="off" maxLength={4096} value={token} onChange={(event) => setToken(event.target.value)} />
-          <small>{t("用于本机 /api 管理接口。", "Used for local /api management endpoints.")}</small>
+        <label>{t("客户端 Base URL", "Client Base URL")}
+          <input type="url" placeholder="https://gateway.example.com/v1" maxLength={2048} value={publicUrl} disabled={busy} onChange={(event) => setPublicUrl(event.target.value)} />
+          <small>{t("使用反向代理或通配监听时，填写客户端可达的 /v1 地址。", "For a reverse proxy or wildcard listener, enter the /v1 URL clients can reach.")}</small>
         </label>
-        {gateway.config.hasAdminToken && <label className="checkbox"><input type="checkbox" disabled={busy} checked={removeToken} onChange={(event) => setRemoveToken(event.target.checked)} />{t("清除管理凭据", "Remove the admin token")}</label>}
         {(error || gateway.error) && <div className="error-message" role="alert">{error || gateway.error}</div>}
         <footer className="dialog-footer"><button className="button primary" disabled={busy || !changed}>{busy ? t("正在保存…", "Saving…") : t("保存配置", "Save configuration")}</button></footer>
       </form>

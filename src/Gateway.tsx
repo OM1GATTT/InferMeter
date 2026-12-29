@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { ArrowRight, CircleHelp, Copy, KeyRound, Network, Pencil, Plus, Power, RadioTower, ScrollText, Trash2 } from "lucide-react"
-import { api, dateTime, errorMessage, type ClientKey, type Gateway, type KeyInput, type ModelRoute, type Target } from "./api"
+import { api, dateTime, errorMessage, gatewayAddress, gatewayBaseUrl, type ClientKey, type Gateway, type KeyInput, type ModelRoute, type Target } from "./api"
 import { ConfirmDialog, Dialog, useAction } from "./Dialogs"
 import { type Translate, useLocale } from "./locale"
 import { usePoll } from "./usePoll"
@@ -29,7 +29,7 @@ export function GatewayPanel({ targets, notify, configure }: { targets: Target[]
     finally { setLoading(false) }
   }
   if (!current) return <div className={initial.error ? "error-message" : "notice"} role="status">{initial.error ?? t("正在加载网关配置…", "Loading gateway configuration…")}</div>
-  const endpoint = `http://127.0.0.1:${current.config.port}/v1`
+  const endpoint = gatewayBaseUrl(current)
   const copyLabel = t("复制网关地址", "Copy gateway URL")
   const unlimited = t("不限", "Unlimited")
 
@@ -38,10 +38,11 @@ export function GatewayPanel({ targets, notify, configure }: { targets: Target[]
       <section className="gateway-hero">
         <span className="gateway-icon"><RadioTower size={26} strokeWidth={1.7} /></span>
         <div className="gateway-info">
-          <div className="row-title"><h2>{t("本机监听", "Local listener")}</h2><span className={`status ${current.listening ? "mint" : "neutral"}`}><i />{current.listening ? t("运行中", "Running") : t("已关闭", "Stopped")}</span></div>
+          <div className="row-title"><h2>{t("网关监听", "Gateway listener")}</h2><span className={`status ${current.listening ? "mint" : "neutral"}`}><i />{current.listening ? t("运行中", "Running") : t("已关闭", "Stopped")}</span> <code>{gatewayAddress(current)}</code></div>
           <div className="endpoint">
-            <code>{endpoint}</code>
-            <button type="button" className="icon-button" aria-label={copyLabel} title={copyLabel} onClick={async () => notify(await copyFeedback(endpoint, t))}><Copy size={15} /></button>
+            {endpoint ? <><code>{endpoint}</code>
+              <button type="button" className="icon-button" aria-label={copyLabel} title={copyLabel} onClick={async () => notify(await copyFeedback(endpoint, t))}><Copy size={15} /></button></>
+              : <span className="muted">{t("请配置客户端可访问的 Base URL。", "Configure a Base URL clients can reach.")}</span>}
           </div>
         </div>
         <div className="gateway-actions">
